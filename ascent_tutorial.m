@@ -3,8 +3,9 @@
 % Aperiodic Signal Complexity Estimation for Neurophysiological Time series
 % 
 % Please cite when using this plugin or algorithms:
-%   Cannard, C., & Delorme, A. (2022). An open-source EEGLAB plugin for 
-%   computing entropy-based measures on MEEG signals.
+%   Cannard, C., & Delorme, A. (2026). Introducing the ASCENT EEGLAB plugin:
+%   Aperiodic Signal Complexity Estimation for Neurophysiological Time series.
+%   Entropy, 28(12), 1301. https://doi.org/10.3390/e28121301
 % 
 % Copyright (C) 2021-2026 Cedric Cannard. ASCENT EEGLAB plugin, GNU GPL v3 or later (see LICENSE).
 

@@ -69,6 +69,7 @@
 % REFERENCES:
 %   Cannard, C., & Delorme, A. (2026). Introducing the ASCENT EEGLAB plugin:
 %     Aperiodic Signal Complexity Estimation for Neurophysiological Time series.
+%     Entropy, 28(12), 1301. https://doi.org/10.3390/e28121301
 %
 %   Delorme, A., & Makeig, S. (2004). EEGLAB: An open source toolbox for
 %     analysis of single-trial EEG dynamics including independent component

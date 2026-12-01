@@ -1,5 +1,31 @@
 # ASCENT: TODO
 
+## Status 2026-12-01
+- DONE: paper published. Cannard & Delorme (2026), Entropy 28(12), 1301, online 2026-11-24,
+  https://doi.org/10.3390/e28121301. Proof returned 2026-11-23 (manuscript/SUBMIT_proof). README,
+  ascent_tutorial.m and ascent_group_analysis.m cite it (v2.2 branch).
+- NEXT: same citation in README on main (still the PsyArXiv preprint, "under review"), and in the
+  GitHub release notes of v2.1 and v2.2 ("Cannard & Delorme, under review").
+- The citations listed below for "the next revision round" (Ghassemkhani & Dotta 2026; Racz et al.
+  2025) and the surrogate group results go to the follow-up paper.
+
+## Status 2026-11-15
+- DONE: release v2.2 on GitHub (tag v2.2 at cd64bb9 on branch v2.2, ASCENT2.2.zip; main unchanged,
+  still the code the reviewers saw). Contents: v2.2 + exact speedups (2188b1a), surrogate rank test
+  centred on all N+1 values (08fc33f), mMSE cluster titles (cd64bb9). Checked before release: every
+  tutorial call headless with each history command re-run (24 calls, 0 failures), tests 6/6, and
+  every tutorial figure rendered to PNG and inspected (33 figures), from the zip as installed.
+- NEXT: EEGLAB extension manager submission of ASCENT2.2.zip (form works again; SCCN reviews it).
+- Left for 2.3: the timescales worktree (options, minimum-length rule, rate default, length
+  warning); ascent_group_analysis.m small bugs (below); a run without the Parallel Computing
+  Toolbox; narrowband mMSE tick labels crowd at 1000 px.
+- Revision 2 (Entropy, minor revisions, received 2026-11-16, about 5 days): Reviewers 3 and 4
+  accept; the editor forwarded Reviewer 1's round-1 comment on 'aperiodic' (answered by Revision 1).
+  Kept minimal: v17 = v16 + one Section 4.7 paragraph (spectral components study; v2.2 covariates
+  and surrogate test mentioned only). Files in manuscript/SUBMIT_revision2. The surrogate group
+  results (entropy EC/EO effects match their spectrum-preserving surrogates) are kept for a
+  follow-up paper on a larger dataset.
+
 ## Status 2026-10-30 (supersedes everything below where they conflict)
 Revision 1 is with the editor. The working tree is v2.2, not committed, and differs from the
 ASCENT2.1.zip release.
