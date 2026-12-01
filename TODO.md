@@ -4,8 +4,8 @@
 - DONE: paper published. Cannard & Delorme (2026), Entropy 28(12), 1301, online 2026-11-24,
   https://doi.org/10.3390/e28121301. Proof returned 2026-11-23 (manuscript/SUBMIT_proof). README,
   ascent_tutorial.m and ascent_group_analysis.m cite it (v2.2 branch).
-- NEXT: same citation in README on main (still the PsyArXiv preprint, "under review"), and in the
-  GitHub release notes of v2.1 and v2.2 ("Cannard & Delorme, under review").
+- DONE 2026-12-01: same citation in README on main (efbc4c1) and in the GitHub release notes of
+  v2.1 and v2.2 (text only; tags, assets and latest release unchanged).
 - The citations listed below for "the next revision round" (Ghassemkhani & Dotta 2026; Racz et al.
   2025) and the surrogate group results go to the follow-up paper.
 
