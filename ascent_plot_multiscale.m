@@ -109,7 +109,8 @@ if multiscale && multiChan
     colormap(ax_heat,'parula');
     ch=colorbar(ax_heat); ch.Label.String='Entropy';
     xlabel(ax_heat,ifelse(isempty(sfq),'Scales',xlab));
-    ylabel(ax_heat,ifelse(isICA,'ICs','EEG channels'));
+    hasXYZ = isfield(chanlocs,'X') && any(arrayfun(@(c) ~isempty(c.X), chanlocs));
+    ylabel(ax_heat,ifelse(isICA,'ICs',ifelse(hasXYZ,'EEG channels','Signals')));
     title(ax_heat,entropyType,'Interpreter','none');
     set(ax_heat,'FontSize',fs,'FontWeight','bold'); ch.FontSize=fs;
     set_heat_ticks(ax_heat, scales, nChan, isICA, chanlocs, fs, sfq);
@@ -317,11 +318,11 @@ elseif ~multiscale && multiChan
     else
         if isICA
             bp_vals=icawinv*vals(:); finBP=bp_vals(isfinite(bp_vals));
-            axes(ax_uni); topoplot(bp_vals,chanlocs,'emarker',{'.','k',15,1},'electrodes','labels'); %#ok<LAXES>
+            axes(ax_uni); ascent_topo(bp_vals,chanlocs,'emarker',{'.','k',15,1},'electrodes','labels'); %#ok<LAXES>
             if min(finBP)<max(finBP), clim(ax_uni,[min(finBP)*0.95 max(finBP)*1.05]); end
             title(ax_uni,[entropyType ' (back-projected)'],'Interpreter','none');
         else
-            axes(ax_uni); topoplot(vals,chanlocs,'emarker',{'.','k',15,1},'electrodes','labels'); %#ok<LAXES>
+            axes(ax_uni); ascent_topo(vals,chanlocs,'emarker',{'.','k',15,1},'electrodes','labels'); %#ok<LAXES>
             if min(finiteVals)<max(finiteVals)
                 clim(ax_uni,[min(finiteVals)*0.95 max(finiteVals)*1.05]);
             end
@@ -582,7 +583,7 @@ if isempty(fin)
 end
 try
     axes(ax); %#ok<LAXES>
-    topoplot(vals, chanlocs, 'emarker', {'.','k',ems,1}, 'electrodes','on');
+    ascent_topo(vals, chanlocs, 'emarker', {'.','k',ems,1}, 'electrodes','on');
     if min(fin) < max(fin), clim(ax,[min(fin) max(fin)]); end
     colormap(ax,'parula');
 catch
