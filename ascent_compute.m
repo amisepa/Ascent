@@ -296,7 +296,7 @@ chanlist         = p.chanlist;
 tau              = p.tau;
 m                = p.m;
 r                = p.r;
-vis              = p.vis && hasLocs;   % figures need electrode locations
+vis              = p.vis;   % without locations, bar charts replace the scalp maps
 parallel         = p.parallel;
 progress         = p.progress;
 coarsing         = p.coarsing;
@@ -1230,12 +1230,12 @@ warning(['ascent_compute: scale frequencies are approximate. Averaging s samples
 function hasLocs = check_dataset(EEG)   % no closing END: the main function has none
 if isempty(EEG) || ~isfield(EEG,'data') || isempty(EEG.data), error('Empty dataset.'); end
 if isempty(EEG.chanlocs) || isempty(EEG.chanlocs(1).labels), error('No channel labels.'); end
-% Locations are needed for the scalp maps only: signals such as ECG or RR
-% series are computed without figures
-hasLocs = isfield(EEG.chanlocs,'X') && ~isempty(EEG.chanlocs(1).X);
+% Locations are needed for the scalp maps only: for signals such as source
+% time series or ECG, the figures show bar charts by label instead
+hasLocs = isfield(EEG.chanlocs,'X') && any(arrayfun(@(c) ~isempty(c.X), EEG.chanlocs));
 if ~hasLocs
-    warning(['ascent_compute: no electrode locations, so no figures. For scalp maps, import ' ...
-        'coordinates in Edit > Channel locations.']);
+    warning(['ascent_compute: no electrode locations, so bar charts by label replace the scalp ' ...
+        'maps. For scalp maps, import coordinates in Edit > Channel locations.']);
 end
 if isempty(EEG.ref)
     warning('EEG data not referenced. Referencing is strongly recommended (e.g., average-reference).');
