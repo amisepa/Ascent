@@ -48,7 +48,7 @@ p.addRequired('data', @(x) isnumeric(x) && ndims(x) == 2);
 p.addParameter('m', 2,                    @(x) isnumeric(x) && isscalar(x) && x > 0);
 p.addParameter('n', 2,                    @(x) isnumeric(x) && isscalar(x) && x > 0);
 p.addParameter('tau', 1,                  @(x) isnumeric(x) && isscalar(x) && x >= 1);
-p.addParameter('r', 0.15,                 @(x) isnumeric(x) && isscalar(x) && x > 0 && x < 2);
+p.addParameter('r', 0.15,                 @(x) isnumeric(x) && isscalar(x) && x > 0);
 p.addParameter('Mode', 'local',           @(s) any(strcmpi(s, {'local','global'})));
 p.addParameter('Kernel', 'exponential',   @(s) any(strcmpi(s, {'exponential','gaussian'})));
 p.addParameter('Normalize', true,         @(x) islogical(x) && isscalar(x));
@@ -76,7 +76,7 @@ end
 [nchan, ~] = size(data);
 
 if showProgress
-    if parallelMode && ~isempty(ver('parallel'))
+    if parallelMode && has_parallel()
         fprintf('FuzzEn: %d ch | m=%g, tau=%g, r=%g, n=%g | mode=%s | kernel=%s | parallel=on\n', ...
             nchan, m, tau, r, n_exp, upper(modeType), kernelType);
     else
@@ -97,7 +97,7 @@ if useWB
     end
 end
 
-useDQ = parallelMode && ~isempty(ver('parallel')) && showProgress;
+useDQ = parallelMode && has_parallel() && showProgress;
 if useDQ
     dq = parallel.pool.DataQueue;
     nDone = 0;
@@ -106,7 +106,7 @@ else
     dq = [];   % placeholder: referenced in parfor but only sent to when useDQ
 end
 
-if parallelMode && ~isempty(ver('parallel'))
+if parallelMode && has_parallel()
     parfor iChan = 1:nchan
         [fe, ~, ~] = fuzz_engine_raw(data(iChan,:), m, r, n_exp, tau, ...
             kernelType, doNormalize, blockSize, pdistMaxGB, modeType);

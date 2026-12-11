@@ -156,7 +156,7 @@ if opts.Progress
 end
 
 % Iterate channels
-if opts.Parallel && ~isempty(ver('parallel'))
+if opts.Parallel && has_parallel()
 
     knee_all   = cell(nchan,1);
     apfit_all  = cell(nchan,1);

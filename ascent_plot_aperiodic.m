@@ -53,11 +53,11 @@ finE=exponent_in(isfinite(exponent_in));
 if ~isempty(finE)
     if isICA
         bp_exp=icawinv*exponent_in(:);
-        axes(ax1); topoplot(bp_exp,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
+        axes(ax1); ascent_topo(bp_exp,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
         finBP=bp_exp(isfinite(bp_exp));
         if min(finBP)<max(finBP), clim(ax1,[min(finBP) max(finBP)]); end
     else
-        axes(ax1); topoplot(exponent_in,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
+        axes(ax1); ascent_topo(exponent_in,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
         if min(finE)<max(finE), clim(ax1,[min(finE) max(finE)]); end
     end
     c1=colorbar(ax1,'Location','eastoutside');
@@ -72,11 +72,11 @@ if ~isempty(offset_in)
     if ~isempty(finO)
         if isICA
             bp_off=icawinv*offset_in(:);
-            axes(ax2); topoplot(bp_off,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
+            axes(ax2); ascent_topo(bp_off,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
             finBO=bp_off(isfinite(bp_off));
             if min(finBO)<max(finBO), clim(ax2,[min(finBO) max(finBO)]); end
         else
-            axes(ax2); topoplot(offset_in,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
+            axes(ax2); ascent_topo(offset_in,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
             if min(finO)<max(finO), clim(ax2,[min(finO) max(finO)]); end
         end
         c2=colorbar(ax2,'Location','eastoutside');
@@ -186,7 +186,7 @@ else
     if ~isempty(shared) && min(shared) < max(shared), cl = [min(shared) max(shared)]; end
 
     if any(isfinite(proj_raw))
-        axes(ax_pr); topoplot(proj_raw,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
+        axes(ax_pr); ascent_topo(proj_raw,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
         if ~isempty(cl), clim(ax_pr,cl); end
         c3=colorbar(ax_pr,'Location','eastoutside');
         c3.Label.String=unitLbl; c3.Label.FontSize=fsAx-1; c3.TickDirection='out';
@@ -196,7 +196,7 @@ else
     title(ax_pr,ttlRaw,'FontSize',fsTtl,'FontWeight','bold');
 
     if any(isfinite(proj_osc))
-        axes(ax_pc); topoplot(proj_osc,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
+        axes(ax_pc); ascent_topo(proj_osc,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
         if ~isempty(cl), clim(ax_pc,cl); end
         c4=colorbar(ax_pc,'Location','eastoutside');
         c4.Label.String=unitLbl; c4.Label.FontSize=fsAx-1; c4.TickDirection='out';

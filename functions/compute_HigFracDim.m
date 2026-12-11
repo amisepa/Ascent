@@ -14,6 +14,11 @@ function [D, SD, info] = compute_HigFracDim(data, varargin)
 %     'Kmax'       : maximum subsampling interval (default 16; Doyle et al.
 %                    2017 recommend 16–36 for EEG; original Higuchi 1988
 %                    used 8)
+%     'K'          : explicit intervals k (default [] = 1:Kmax). Positive
+%                    integers, used sorted and without repeats; replaces
+%                    Kmax. L(k) is computed at these k only and the fit uses
+%                    them, e.g. k = 2:2:32 at 512 Hz spans the same durations
+%                    as k = 1:16 at 256 Hz.
 %     'RobustFit'  : 'theilsen' (default) | 'ols'
 %                    Theil-Sen robust regression on the log(L(k)) vs
 %                    log(1/k) scaling plot. Falls back to OLS when fewer
@@ -21,16 +26,18 @@ function [D, SD, info] = compute_HigFracDim(data, varargin)
 %     'Parallel'   : true|false, parfor over channels (default true)
 %     'Progress'   : true|false, print per-channel results (default true)
 %                    Parallel+Progress → text only (parfor-safe)
-%     'MinScales'  : minimum number of valid k values required for robust
-%                    fit (default 4); channels below this threshold return
-%                    NaN with info.flags.fewScales = true
+%     'MinScales'  : minimum number of valid k values for the robust fit
+%                    (default 4, counted among the k of 'K' when given).
+%                    With fewer, the slope comes from OLS and
+%                    info.flags.fewScales = true; with fewer than 2, NaN.
 %
 % Outputs
 %   D   : Higuchi FD per channel [n_channels x 1], expected range [1, 2]
 %         D ≈ 1 → smooth/regular signal; D ≈ 2 → highly complex/irregular
 %   SD  : standard error of the slope estimate [n_channels x 1]
 %   info: struct with per-channel diagnostics:
-%           .Lk          – mean curve length at each k [Kmax x 1]
+%           .k           – intervals k used (1:Kmax, or those of 'K')
+%           .Lk          – mean curve length at each k [numel(k) x 1]
 %           .logLk       – log(Lk)
 %           .logInvk     – log(1/k), i.e. the x-axis of the scaling plot
 %           .fitMethod   – 'theilsen' or 'ols'
@@ -68,12 +75,23 @@ function [D, SD, info] = compute_HigFracDim(data, varargin)
 p = inputParser;
 p.addRequired('data',       @(x) isnumeric(x) && ismatrix(x));
 p.addParameter('Kmax',      16,         @(x) isnumeric(x) && isscalar(x) && x >= 2);
+p.addParameter('K',         [],         @(x) isempty(x) || (isnumeric(x) && isreal(x) && isvector(x) && all(isfinite(x)) && all(x >= 1) && all(x == round(x))));
 p.addParameter('RobustFit', 'theilsen', @(s) ischar(s) || isstring(s));
 p.addParameter('Parallel',  true,       @(x) islogical(x) && isscalar(x));
 p.addParameter('Progress',  true,       @(x) islogical(x) && isscalar(x));
 p.addParameter('MinScales', 4,          @(x) isnumeric(x) && isscalar(x) && x >= 2);
 p.parse(data, varargin{:});
 opts = p.Results;
+
+% Intervals k: 1:Kmax, or the explicit list (which replaces Kmax)
+if isempty(opts.K)
+    opts.kVals = 1:opts.Kmax;
+else
+    opts.kVals = unique(double(opts.K(:))).';
+    if numel(opts.kVals) < 2
+        error('compute_HigFracDim:FewIntervals', 'K needs at least two distinct intervals to fit a slope.');
+    end
+end
 
 if strcmpi(opts.RobustFit, 'huber')
     warning('compute_HiguchiFD:HuberNotImplemented', ...
@@ -91,6 +109,7 @@ SD = nan(nchan,1);
 
 %% ---------- Pre-allocate info ----------
 info             = struct();
+info.k           = opts.kVals;
 info.Lk          = cell(nchan,1);
 info.logLk       = cell(nchan,1);
 info.logInvk     = cell(nchan,1);
@@ -102,12 +121,13 @@ info.params      = opts;
 %% ---------- Progress header ----------
 if opts.Progress
     parStr = 'off'; if opts.Parallel, parStr = 'on'; end
-    fprintf('HiguchiFD: %d channel(s) | Kmax=%d | robust=%s | parallel=%s\n', ...
-        nchan, opts.Kmax, lower(string(opts.RobustFit)), parStr);
+    if isempty(opts.K), kStr = sprintf('Kmax=%d', opts.Kmax); else, kStr = ['k=' mat2str(opts.kVals)]; end
+    fprintf('HiguchiFD: %d channel(s) | %s | robust=%s | parallel=%s\n', ...
+        nchan, kStr, lower(string(opts.RobustFit)), parStr);
 end
 
 %% ---------- Iterate channels ----------
-if opts.Parallel && ~isempty(ver('parallel'))
+if opts.Parallel && has_parallel()
 
     Lk_all     = cell(nchan,1);
     logLk_all  = cell(nchan,1);
@@ -176,8 +196,9 @@ if any(~isfinite(sig))
     N   = numel(sig);
 end
 
-% Guard: signal too short to support requested Kmax
-if N < 2 * opts.Kmax
+% Guard: signal too short to support the largest k
+kVals = opts.kVals;
+if N < 2 * max(kVals)
     dimension = NaN; standard_dev = NaN;
     out = make_empty_out(opts, 'tooShort');
     return
@@ -191,10 +212,10 @@ if (max(sig) - min(sig)) < eps
 end
 
 %% Core Higuchi algorithm (Higuchi 1988, equations 1-3)
-Kmax = opts.Kmax;
-Lk   = nan(Kmax, 1);
+Lk = nan(numel(kVals), 1);
 
-for k = 1:Kmax
+for ik = 1:numel(kVals)
+    k  = kVals(ik);
     Lm = zeros(k,1);
     for m = 1:k
         nsteps = floor((N - m) / k);   % floor per Higuchi (1988), not round
@@ -206,11 +227,11 @@ for k = 1:Kmax
     end
     valid_m = Lm > 0;
     if any(valid_m)
-        Lk(k) = mean(Lm(valid_m));
+        Lk(ik) = mean(Lm(valid_m));
     end
 end
 
-% Valid k values for regression
+% Valid k values for regression (indices into kVals)
 validK = find(isfinite(Lk) & Lk > 0);
 if numel(validK) < 2
     dimension = NaN; standard_dev = NaN;
@@ -218,8 +239,8 @@ if numel(validK) < 2
     return
 end
 
-x2 = log(1 ./ validK(:));   % log(1/k)  - x-axis
-y2 = log(Lk(validK));       % log(L(k)) - y-axis
+x2 = log(1 ./ kVals(validK).');   % log(1/k)  - x-axis
+y2 = log(Lk(validK));             % log(L(k)) - y-axis
 
 %% Regression
 forceOLS = strcmpi(opts.RobustFit, 'ols');
@@ -259,7 +280,7 @@ standard_dev = slope_se;
 out = struct();
 out.Lk          = Lk;
 out.logLk       = log(Lk);
-out.logInvk     = log(1./(1:Kmax).');
+out.logInvk     = log(1./kVals(:));
 out.fitMethod   = methodUsed;
 out.nUsedScales = numel(validK);
 out.flags = struct( ...

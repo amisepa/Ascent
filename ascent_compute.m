@@ -31,15 +31,68 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %     'parallel'         - Use parallel computing, logical (default: true)
 %     'progress'         - Track progress in console, logical (default: true)
 %
+%   HigFracDim:
+%     'kmax'             - Largest Higuchi interval in samples (default: 16)
+%
+%   FracDim (box-counting) changes with the data length itself: compare it only
+%   between signals of equal length.
+%
+%   Sampling rate:
+%     'timebase'         - A rate in Hz (e.g. 256) at which tau, Higuchi's intervals
+%                          and the multiscale scales are counted: at fs Hz each is
+%                          multiplied by fs/timebase and rounded to whole samples
+%                          (tau for SampEn, FuzzEn and mvFuzzEn only), so
+%                          that data recorded at different rates are analysed over
+%                          the same durations (default: [] = counted in samples).
+%                          'timescales' takes precedence for the scales. ExSEnt and
+%                          FracDim have no such parameter: resample the data to
+%                          compare rates.
+%                          For multiscale measures only the scales are counted at
+%                          that rate (tau then counts coarse-grained samples, which
+%                          already span the same time); with data below the
+%                          timebase rate, mMSE can then include scale 1.
+%                          Entropy and fractal values depend on the rate: ASCENT
+%                          warns once per rate and session when the data are not
+%                          at 256 Hz (except where 'timebase' or 'timescales' came
+%                          close: MFE, CMFE, RCMFE with mean coarse-graining,
+%                          RCmvMFE, mvFuzzEn and HigFracDim at 2 or 4 times the
+%                          timebase rate, mMSE at 2 times),
+%                          below 20 s of data, and for MSE and mMSE at
+%                          scales whose coarse-grained series have fewer than 30^m
+%                          samples (warning IDs 'ascent:samplingRate' and
+%                          'ascent:shortData'). See the README, 'Sampling rate and
+%                          data length'.
+%
 %   Multiscale measures (MSE, mMSE, MFE, RCMFE, RCmvMFE):
 %     'coarsing'         - Coarse-graining method: 'mean', 'median', 'std', 'var' (default: 'mean')
 %     'num_scales'       - Number of scale factors (default: 30)
+%     'timescales'       - Time scales in seconds, in place of 'num_scales', e.g.
+%                          (2:30)/256. Each is rounded to a whole number of samples
+%                          at the dataset's rate (with a warning if that moves it by
+%                          more than 5%), so that datasets recorded at different rates
+%                          are coarse-grained over the same durations. The durations
+%                          used are saved in .timescales.
 %     'zNorm'            - Varying-tolerance rescaling across scales, integer 0-4
 %                          (default: 0 = OFF, i.e. fixed tolerance / classic Costa)
 %                            1 = std, 2 = var, 3 = mad(mean), 4 = mad(median)
 %                          of each coarse-grained series. MSE, MFE, CMFE and
 %                          RCMFE only; ignored by mMSE and RCmvMFE.
-%     'filter_mode'      - Scale filtering: 'none' or 'narrowband' (mMSE only)
+%     'filter_mode'      - Scale filtering (mMSE only, see compute_mMSE):
+%                            'lowpass'    (default) low-pass at Nyquist/s, then
+%                                         filt-skip (Kosciessa et al.'s low-pass version)
+%                            'narrowband' band-pass [Nyquist/(s+1), Nyquist/s]
+%                                         (a parallel tool in their paper: removes
+%                                         slow, high-power activity from fine scales)
+%                            'none'       Costa coarse-graining ('coarsing')
+%     'FilterType'       - mMSE low-pass filter: 'fir' (default) or 'butter'
+%                          (6th-order Butterworth as in Kosciessa et al.)
+%     'StartPoints'      - mMSE filt-skip: 'pooled' (default, match counts summed
+%                          over the s starting points) or 'average'
+%     'scalefreq'        - Label scales with the frequencies they keep in the
+%                          plots (default: true for mMSE low-pass/band-pass,
+%                          false otherwise). With mean/median coarse-graining the
+%                          labels are approximate (see the warning); SD/variance
+%                          coarse-graining has no frequency mapping.
 %     'TimeOnly'         - compute time-resolved mMSE only
 %     'TimeWin'          - Window length for time-resolved mMSE (default: [])
 %     'TimeStep'         - Step between time windows for time-resolved mMSE
@@ -64,6 +117,45 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %                          slidWinSec (2 s) and slidOverlap (.5 for 50%).
 %                          expose via GUI or name-value pairs in a future version.
 %
+%   Spectral covariates (every measure except Aperiodic):
+%     'spectralcovariates' - Also save, for the same signals, the aperiodic
+%                          exponent and offset and the alpha power, using the
+%                          aperiodic settings above, logical (default: true).
+%                          Entropy depends on the power spectrum (slow, high-power
+%                          activity such as alpha and the 1/f slope lowers it), so
+%                          these let a group analysis test entropy with spectral
+%                          power as a covariate (Kosciessa et al. 2020). This adds
+%                          the time of one Aperiodic fit to each call: set it to
+%                          false in batch scripts that also run Aperiodic.
+%                          With 'domain', 'ica', offset and alpha power depend on
+%                          the arbitrary scale of each IC: compare them within an
+%                          IC across conditions only, not across ICs or subjects.
+%
+%   Surrogate test (every measure except Aperiodic):
+%     'surrogates'       - Number of spectrum-preserving surrogates to compute the
+%                          measure on (default: 0 = off). Each surrogate keeps the
+%                          power spectrum and destroys nonlinear structure, so a
+%                          measure that differs from its surrogates reflects more
+%                          than the spectrum (Kosciessa et al. 2020; Courtiol et
+%                          al. 2016). Costs N times the measure; 19 or more give
+%                          p-values down to .05.
+%     'surrogatemethod'  - 'gaussphase' (default): each signal is rank-transformed
+%                          to a Gaussian distribution, then phase-randomized with
+%                          the same phases for all signals (keeps every spectrum
+%                          and cross-spectrum). It tests the dynamics, not the
+%                          amplitude distribution, and .original is then the
+%                          measure of the transformed signal. 'phase': the same
+%                          without the transform (a non-Gaussian amplitude
+%                          distribution alone makes it reject). 'iaaft': keeps
+%                          each signal's amplitude distribution but rejects too
+%                          often. Sizes and power: see compute_surrogates.
+%     'surrogatematchends' - Test on the segment, common to all signals, whose
+%                          ends match (at most 10% cut), so that the Fourier
+%                          surrogates do not add a jump; the measure is
+%                          recomputed on that segment for the comparison
+%                          (default: true; see surrogate_segment)
+%     'surrogateseed'    - Seed of the surrogates (default: 1), for reproducibility
+%
 % OUTPUTS:
 %   Below, "signals" are scalp channels, or ICs when domain = 'ica'.
 %
@@ -78,7 +170,26 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %                                             lobe (ICA mode, with ICLabel or DIPFIT;
 %                                             see ascent_ic_info)
 %   EEG.ascent.(measure).scales             - scale vector (multiscale only)
-%   EEG.ascent.Aperiodic.data.exponent      - aperiodic exponent [signals x 1]
+%   EEG.ascent.(measure).covariates         - spectral covariates of the same signals
+%                                             ('spectralcovariates'), [signals x 1] each:
+%       .exponent, .offset  aperiodic fit (fixed or knee mode)
+%       .alpha_raw          total power in .alphaBand, µV²/Hz (includes the 1/f)
+%       .alpha_osc          alpha power minus the fitted aperiodic power (subtraction),
+%                           µV²/Hz
+%       .alpha_peak_freq    frequency of the largest fitted peak in .alphaBand (Hz;
+%                           NaN when no peak was fitted there)
+%       .r2                 aperiodic fit R² (screen poor fits before using them)
+%   EEG.ascent.(measure).surrogates         - surrogate test ('surrogates' > 0), same size
+%                                             as .data (fields per output for ExSEnt):
+%       .original           the measure on the signal tested: the segment
+%                           (.samples), rank-transformed for 'gaussphase'
+%       .mean, .sd          the measure over the surrogates
+%       .diff               original minus surrogate mean
+%       .z                  diff / (sd * sqrt(1 + 1/N)): about t with N-1 df under the null
+%       .p                  two-sided rank p: rank of the original's distance from the
+%                           mean of all N+1 values (exact under the null, at least 1/(N+1))
+%       .values             the measure on each surrogate (last dimension)
+%   EEG.ascent.Aperiodic.data.exponent     - aperiodic exponent [signals x 1]
 %   EEG.ascent.Aperiodic.data.offset        - aperiodic offset [signals x 1]
 %   EEG.ascent.Aperiodic.data.psd           - raw PSD [signals x freqs]
 %   EEG.ascent.Aperiodic.data.freqs         - frequency vector
@@ -166,7 +277,7 @@ if nargin < 1, help ascent_compute; return; end
 % With no name-value pairs the GUI opens, and it can load a dataset (or the
 % sample dataset) when none is loaded, so the dataset is checked after it
 guiMode = isempty(varargin) || (numel(varargin) == 1 && isempty(varargin{1}));
-if ~guiMode, check_dataset(EEG); end
+if ~guiMode, hasLocs = check_dataset(EEG); end
 
 % ----------------------------
 % Get and validate all parameters
@@ -177,7 +288,7 @@ if isempty(p)
     return          % the dataset passed in, not one loaded in the window
 end
 EEG = EEGin;
-if guiMode, check_dataset(EEG); end
+if guiMode, hasLocs = check_dataset(EEG); end
 
 % Unpack struct into local variables for readability below
 measure          = p.measure;
@@ -185,14 +296,19 @@ chanlist         = p.chanlist;
 tau              = p.tau;
 m                = p.m;
 r                = p.r;
-vis              = p.vis;
+vis              = p.vis;   % without locations, bar charts replace the scalp maps
 parallel         = p.parallel;
 progress         = p.progress;
 coarsing         = p.coarsing;
 num_scales       = p.num_scales;
 IncludeScale1    = p.IncludeScale1;
+kmax             = p.kmax;
 zNorm            = p.zNorm;
 filter_mode      = p.filter_mode;
+FilterType       = p.FilterType;
+StartPoints      = p.StartPoints;
+scaleFreq        = p.scaleFreq;
+spectralCovariates = p.spectralCovariates;
 TimeWin          = p.TimeWin;
 TimeStep         = p.TimeStep;
 TimeOnly         = p.TimeOnly;
@@ -263,16 +379,24 @@ end
 % ----------------------------
 % Parpool management
 % ----------------------------
-pool = gcp('nocreate');   % not 'p': p.save is read at the end
-if parallel
-    if isempty(pool)
-        disp('Launching parallel pool...');
-        parpool;
-    end
-else
-    if ~isempty(pool)
-        disp('Shutting down parallel pool (parallel computing OFF).');
-        delete(pool);
+hasPCT = has_parallel();   % optional: installed and licensed
+if parallel && ~hasPCT
+    disp('Parallel Computing Toolbox not found: running serially.');
+    parallel = false;
+    p.parallel = false;
+end
+if hasPCT
+    pool = gcp('nocreate');   % not 'p': p.save is read at the end
+    if parallel
+        if isempty(pool)
+            disp('Launching parallel pool...');
+            parpool;
+        end
+    else
+        if ~isempty(pool)
+            disp('Shutting down parallel pool (parallel computing OFF).');
+            delete(pool);
+        end
     end
 end
 
@@ -293,12 +417,19 @@ if isICA
     nChan      = size(data, 1);
     chanLabels = arrayfun(@(k) sprintf('IC%d',k), 1:nChan, 'UniformOutput', false);
     chanlocs   = EEG.chanlocs(icachansind);
+    chanIdx    = [];
 else
-    nChan = length(chanlist);
-    if nChan > 1 && nChan < EEG.nbchan
-        [~, chanIdx] = intersect({EEG.chanlocs.labels}, split(chanlist));
-    else
+    % In the order the user gave; a misspelled label is an error, not a
+    % smaller selection
+    allLabels = {EEG.chanlocs.labels};
+    want = clean_labels(chanlist);
+    if isempty(want) || isequal(want(:), allLabels(:))
         chanIdx = 1:EEG.nbchan;
+    else
+        [found, chanIdx] = ismember(lower(want), lower(allLabels));
+        if ~all(found)
+            error('ascent_compute: channel(s) not found: %s.', strjoin(want(~found), ', '));
+        end
     end
     data       = EEG.data(chanIdx, :);
     nChan      = size(data, 1);
@@ -306,13 +437,95 @@ else
     chanlocs   = EEG.chanlocs(chanIdx);
 end
 
+% Discontinuities: the measures treat the data as one continuous signal
+if EEG.trials > 1
+    warning(['ascent_compute: the %d epochs are joined into one continuous signal. Entropy, ' ...
+        'the PSD and the mMSE filters run across the joins, which matters most for short ' ...
+        'epochs: mMSE filters last up to 8 s. For a per-epoch result, loop over the epochs.'], EEG.trials);
+elseif isfield(EEG,'event') && ~isempty(EEG.event) && isfield(EEG.event,'type')
+    isBnd = cellfun(@(t) (ischar(t) || isstring(t)) && strcmp(t,'boundary'), {EEG.event.type});
+    if any(isBnd)
+        warning(['ascent_compute: %d boundary event(s) (removed segments). The signal is ' ...
+            'treated as contiguous across them.'], nnz(isBnd));
+    end
+end
+
 % Preallocate
-if contains(lower(measure), {'mse','mmse','mfe','cmfe','rcmfe','rcmvmfe'})
+isMultiscale = contains(lower(measure), {'mse','mmse','mfe','cmfe','rcmfe','rcmvmfe'});
+if isMultiscale
     entropy = nan(nChan, num_scales);
 else
     entropy = nan(nChan, 1);
 end
 scales = {};
+scaleList = [];   % [] = scales from num_scales
+if isMultiscale && ~isempty(p.timescales)
+    scaleList = time_to_scales(p.timescales, fs, true);
+end
+if ~isMultiscale && ~isempty(p.timescales)
+    warning('ascent_compute: ''timescales'' applies to the multiscale measures only; ignored for %s.', measure);
+end
+if isMultiscale && ~isempty(p.timescales) && IncludeScale1
+    warning('ascent_compute: ''IncludeScale1'' is ignored when ''timescales'' are given (list scale 1 among them).');
+end
+% 'timebase': lags, Higuchi intervals and scales counted as at that rate
+higK = [];        % [] = 1:kmax
+if ~isempty(p.timebase)
+    q = fs / p.timebase;
+    if any(strcmpi(measure, {'sampen','fuzzen','mvfuzzen'}))
+        tq  = tau * q;
+        tau = max(1, round(tq));
+        if any(abs(tau - tq) ./ tq > .05)
+            warning('ascent_compute: at %g Hz, tau = %s samples is %s ms (%s ms at %g Hz).', ...
+                fs, mat2str(tau), mat2str(round(1000 * tau / fs, 3, 'significant')), ...
+                mat2str(round(1000 * tq / fs, 3, 'significant')), p.timebase);
+        end
+    elseif strcmpi(measure, 'higfracdim')
+        kq   = (1:kmax) * q;
+        higK = unique(max(1, round(kq)));
+        if numel(higK) < kmax
+            warning('ascent_compute: at %g Hz, Higuchi intervals 1-%d at %g Hz round to %d distinct intervals.', ...
+                fs, kmax, p.timebase, numel(higK));
+        end
+    elseif isMultiscale && isempty(p.timescales)
+        spread = ~isempty(coarsing) && any(strcmpi(coarsing, {'std','sd','standard deviation','var','variance'}));
+        if strcmpi(measure, 'rcmvmfe') && ~spread, base = 1:num_scales;
+        elseif IncludeScale1 && ~spread && ~strcmpi(measure, 'mmse'), base = 1:num_scales;
+        else, base = 2:num_scales;
+        end
+        scaleList = time_to_scales(base / p.timebase, fs, false);
+    elseif any(strcmpi(measure, {'exsent','fracdim'}))
+        warning(['ascent_compute: %s has no lag, interval or scale to count in time, so ''timebase'' ' ...
+            'changes nothing. Resample the data to compare rates.'], measure);
+    end
+end
+
+% Sampling rate and data length: values depend on both (see the README,
+% 'Sampling rate and data length')
+% 'timebase' and 'timescales' silence the rate warning only where they came
+% close to the reference rate in the study: MFE, CMFE, RCMFE with mean
+% coarse-graining, RCmvMFE, mvFuzzEn and HigFracDim at 2 or 4 times that rate,
+% mMSE at 2 times ('timescales' is ignored by the single-scale measures)
+spreadCG = ~isempty(coarsing) && any(strcmpi(coarsing, {'std','sd','standard deviation','var','variance'}));
+inTime = false;
+useTime = ~isempty(p.timebase) || (isMultiscale && ~isempty(p.timescales));
+if useTime
+    if isempty(p.timebase), ref = 256; else, ref = p.timebase; end
+    q = fs / ref;
+    okRatio = abs(q - round(q)) < 1e-9 && any(round(q) == [2 4]);
+    if strcmpi(measure, 'mmse')
+        inTime = abs(q - 2) < 1e-9;
+    elseif any(strcmpi(measure, {'mfe','cmfe','rcmvmfe','mvfuzzen','higfracdim'})) || ...
+            (strcmpi(measure, 'rcmfe') && ~spreadCG)
+        inTime = okRatio;
+    end
+end
+% First scale computed by default (MSE starts at scale 1 only with
+% IncludeScale1 and mean coarse-graining; mMSE always at 2)
+s1 = 2;
+if strcmpi(measure, 'mse') && IncludeScale1 && ~spreadCG, s1 = 1; end
+check_rate_and_length(measure, fs, size(data, 2), inTime, isMultiscale, scaleList, ...
+    s1:num_scales, m, TimeOnly);
 
 % ----------------------------
 % Compute
@@ -321,13 +534,13 @@ switch lower(measure)
 
     case 'sampen'
         % Sample Entropy - Richman & Moorman (2000)
-        entropy = compute_SampEn(data, 'm', m, 'r', r, ...
+        entropy = compute_SampEn(data, 'm', m, 'tau', tau, 'r', r, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'fuzzen'
         % Fuzzy Entropy - Chen et al. (2009)
         entropy = compute_FuzzEn(data, 'm', m, 'tau', tau, 'n', n, 'r', r, ...
-            'Kernel', kernel_meth, ...
+            'Kernel', kernel_meth, 'Mode', p.fuzzy_mode, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'exsent'
@@ -351,8 +564,10 @@ switch lower(measure)
 
     case 'higfracdim'
         % Higuchi Fractal Dimension - Higuchi (1988)
-        [entropy, SD, info] = compute_HigFracDim(data, ...
-            'Kmax', 16, 'RobustFit', 'theilsen', 'MinScales', 4, ...
+        kArgs = {'Kmax', kmax};
+        if ~isempty(higK), kArgs = [kArgs, {'K', higK}]; end
+        [entropy, SD, info] = compute_HigFracDim(data, kArgs{:}, ...
+            'RobustFit', 'theilsen', 'MinScales', 4, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'aperiodic'
@@ -432,51 +647,68 @@ switch lower(measure)
 
         % Ascent improved MSE (BUG???)
         [entropy, scales] = compute_MSE(data, 'm', m, 'tau', tau, 'r', r, ...
-            'coarsing', coarsing, 'num_scales', num_scales, 'zNorm', zNorm, ...
+            'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, 'zNorm', zNorm, ...
             'IncludeScale1', IncludeScale1, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'mmse'
         % Modified MSE - Kosciessa et al. (2020)
         [entropy, scales, info] = compute_mMSE(data, 'Fs', fs, ...
-            'm', m, 'tau', tau, 'r', r, 'num_scales', num_scales, 'coarsing', coarsing, ...
-            'filter_mode', filter_mode, ...
+            'm', m, 'tau', tau, 'r', r, 'num_scales', num_scales, 'scales', scaleList, 'coarsing', coarsing, ...
+            'filter_mode', filter_mode, 'FilterType', FilterType, 'StartPoints', StartPoints, ...
             'TimeWin', TimeWin, 'TimeStep', TimeStep, 'TimeOnly', TimeOnly, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'mfe'
         % Multiscale Fuzzy Entropy - Azami & Escudero (2016)
         [entropy, scales] = compute_MFE(data, 'm', m, ...
-            'tau', tau, 'r', r, 'coarsing', coarsing, 'num_scales', num_scales, ...
-            'zNorm', zNorm, 'Parallel', parallel, 'Progress', progress);
+            'tau', tau, 'r', r, 'n', n, 'Kernel', kernel_meth, 'Mode', p.fuzzy_mode, ...
+            'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, ...
+            'zNorm', zNorm, 'IncludeScale1', IncludeScale1, ...
+            'Parallel', parallel, 'Progress', progress);
 
     case 'cmfe'
         % Composite Multiscale Fuzzy Entropy (CMFE) - Azami & Escudero (2016)
         [entropy, scales] = compute_CMFE(data, 'm', m, 'tau', tau, ...
-            'r', r, 'n', n, 'coarsing', coarsing, 'num_scales', num_scales, ...
-            'zNorm', zNorm, 'Parallel', parallel, 'Progress', progress);
+            'r', r, 'n', n, 'Mode', p.fuzzy_mode, 'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, ...
+            'zNorm', zNorm, 'IncludeScale1', IncludeScale1, ...
+            'Parallel', parallel, 'Progress', progress);
 
     case 'rcmfe'
         % Refined Composite Multiscale Fuzzy Entropy (RCMFE) - Azami & Escudero (2016)
         [entropy, scales] = compute_RCMFE(data, 'm', m, 'tau', tau, ...
-            'r', r, 'n', n, 'coarsing', coarsing, 'num_scales', num_scales, ...
+            'r', r, 'n', n, 'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, ...
             'zNorm', zNorm, 'IncludeScale1', IncludeScale1, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'rcmvmfe'
         % Refined Composite Multivariate Multiscale Fuzzy Entropy
-        [entropy, scales] = compute_RCmvMFE(data, 'm', m, 'tau', tau, 'r', r, ...
-            'coarsing', coarsing, 'num_scales', num_scales, ...
+        [entropy, scales] = compute_RCmvMFE(data, 'm', m, 'tau', tau, 'r', r, 'n', n, ...
+            'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, ...
             'Parallel', parallel, 'Progress', progress);
 
     otherwise
         error('Unknown measure: %s. See help ascent_compute for valid options.', measure);
 end
 
+% ----------------------------
+% Spectral covariates of the same signals
+% ----------------------------
+covariates = [];
+if spectralCovariates && ~strcmpi(measure, 'aperiodic')
+    if progress, disp('Spectral covariates: aperiodic fit and alpha power of the same signals.'); end
+    try   % e.g. a signal shorter than the Welch window: the measure is kept
+        covariates = spectral_covariates(data, fs, p);
+    catch ME
+        warning('ascent_compute: no spectral covariates (%s); the results are kept.', ME.message);
+    end
+end
+
 
 % ----------------------------
 % Store outputs in EEG structure
 % ----------------------------
+EEG.ascent.(measure) = struct();   % nothing left from an earlier run of this measure
 switch lower(measure)
     case 'exsent'
         EEG.ascent.(measure).data.HD  = HD;
@@ -539,11 +771,30 @@ if isICA
         EEG.ascent.(measure).ic_info = ascent_ic_info(size(icawinv,2), icl, dip, chanlocs, [], icawinv);
     end
 end
-if contains(lower(measure), {'mse','mmse','mfe','rcmfe','rcmvmfe'})
+if isMultiscale
     EEG.ascent.(measure).scales = scales;
+    sc = scales;   % mMSE returns labels; its scale factors are in info.scales
+    if iscell(sc) && exist('info','var') && isstruct(info) && isfield(info,'scales'), sc = info.scales; end
+    if isnumeric(sc) && ~isempty(sc)
+        EEG.ascent.(measure).timescales = double(sc) / fs;   % seconds
+    end
+end
+if ~isempty(p.timebase)
+    EEG.ascent.(measure).timebase = struct('rate', p.timebase, 'tau', tau, 'higuchi_k', higK);
+end
+if ~isempty(covariates)
+    EEG.ascent.(measure).covariates = covariates;
 end
 if exist('info','var')
     EEG.ascent.(measure).info = info;
+end
+
+% ----------------------------
+% Surrogate test (optional)
+% ----------------------------
+if p.surrogates > 0
+    EEG.ascent.(measure).surrogates = surrogate_test(EEG, p, measure, data, isICA, chanIdx, ...
+        EEG.ascent.(measure).data);
 end
 
 % ----------------------------
@@ -552,17 +803,35 @@ end
 if vis
   try   % a plotting error must not lose the results computed above
     if nChan > 1
-        % Remove scale 1 for std and var coarse-graining
-        if ~isempty(coarsing) && contains(coarsing, {'std' 'sd' 'standard deviation' 'var' 'variance'})
+        % Remove scale 1 for std and var coarse-graining (the SD of one sample
+        % is 0). Only when scale 1 is there: most measures start at scale 2.
+        if ~isempty(coarsing) && contains(lower(coarsing), {'std' 'sd' 'standard deviation' 'var' 'variance'}) ...
+                && isnumeric(scales) && ~isempty(scales) && scales(1) == 1
             entropy(:,1) = [];
             scales(1) = [];
         end
 
-        % Domain-specific arguments, appended to every ascent_plot call.
-        % In channel mode this is empty and the calls are unchanged.
+        % Arguments appended to every ascent_plot call: scale frequency
+        % labels (multiscale) and the ICA domain
         icaArgs = {};
-        if isICA
-            icaArgs = {'ICA', true, 'icawinv', icawinv};
+        if size(entropy,2) > 1 && ~isempty(scaleFreq) && scaleFreq
+            infoArg = [];
+            if exist('info','var'), infoArg = info; end
+            sf = scale_frequencies(measure, scales, fs, coarsing, infoArg);
+            if ~isempty(sf.hz), icaArgs = {'scaleFreq', sf}; end
+        end
+        % Scale axes: the scale factors (mMSE returns labels; its numbers are in
+        % info.scales), or in ms when the scales were set in time
+        plotScales = scales;
+        if iscell(scales) && exist('info','var') && isstruct(info) && isfield(info,'scales')
+            plotScales = info.scales;
+        end
+        if isMultiscale && (~isempty(p.timescales) || ~isempty(p.timebase)) && isnumeric(plotScales)
+            plotScales = round(1000 * double(plotScales) / fs, 3, 'significant');
+            icaArgs = [icaArgs, {'scaleUnit', 'ms'}];
+        end
+        if isICA && ~any(strcmpi(measure, {'mvFuzzEn','RCmvMFE'}))   % one value for all ICs: no map
+            icaArgs = [icaArgs, {'ICA', true, 'icawinv', icawinv}];
             if isfield(EEG,'dipfit') && ~isempty(EEG.dipfit)
                 icaArgs = [icaArgs, {'dipfit', EEG.dipfit}];
             end
@@ -589,11 +858,11 @@ if vis
                 if hasTime
                     plot_mMSE_timecourse(info.mse_time, info.time_sec, scales);
                 end
-                if ~TimeOnly && ~all(isnan(entropy(:)))
-                    ascent_plot(entropy, chanlocs, measure, scales, icaArgs{:});
+                if ~info.TimeOnly && ~all(isnan(entropy(:)))
+                    ascent_plot(entropy, chanlocs, measure, plotScales, icaArgs{:});
                 end
             otherwise
-                ascent_plot(entropy, chanlocs, measure, scales, icaArgs{:});
+                ascent_plot(entropy, chanlocs, measure, plotScales, icaArgs{:});
         end
     else
         disp("Ascent's visualizations require more than 1 signal.");
@@ -605,36 +874,14 @@ end
 
 
 % ----------------------------
-% Command history (eegh)
-% Build chanlist as a valid MATLAB cell-array literal so that replaying
-% history from eegh reproduces the exact channel selection.
+% Command history (eegh): every setting that was used, so that replaying it
+% reproduces the result
 % ----------------------------
-chanlist_str = ['{' strjoin(cellfun(@(c) sprintf('''%s''', c), cellstr(chanlist), ...
-    'UniformOutput', false), ',') '}'];
-
-if strcmpi(measure, 'aperiodic')
-    com = sprintf( ...
-        ['EEG = ascent_compute(EEG, ''measure'', ''%s'', ''domain'', ''%s'', '     ...
-         '''chanlist'', %s, '                                                      ...
-         '''vis'', %d, ''parallel'', %d, ''progress'', %d, '                       ...
-         '''freqrange'', [%g %g], ''slidWinSec'', %g, ''slidOverlap'', %g, '               ...
-         '''aperiodicmode'', ''%s'', ''fitfreqrange'', [%g %g], '                   ...
-         '''maxpeaks'', %d, ''minpeakheight'', %g, ''peakthreshold'', %g, '        ...
-         '''peakwidthlimits'', [%g %g], ''correctaperiodic'', %d, '                ...
-         '''alphaband'', [%g %g], ''timeresolved'', %d;'],                          ...
-        measure, domain, chanlist_str, vis, parallel, progress,                     ...
-        freqRange(1), freqRange(2), slidWinSec, slidOverlap,                            ...
-        aperiodicMode, fitFreqRange(1), fitFreqRange(2),                            ...
-        maxPeaks, minPeakHeight, peakThreshold,                                     ...
-        peakWidthLimits(1), peakWidthLimits(2),                                     ...
-        correctAperiodic, alphaBand(1), alphaBand(2), timeResolved);
-else
-    com = sprintf( ...
-        ['EEG = ascent_compute(EEG, ''measure'', ''%s'', ''domain'', ''%s'', ' ...
-         '''chanlist'', %s, '                                                  ...
-         '''tau'', %d, ''m'', %d, ''r'', %.3f, '                               ...
-         '''vis'', %d, ''parallel'', %d, ''progress'', %d);'],                 ...
-        measure, domain, chanlist_str, tau, m, r, vis, parallel, progress);
+try
+    com = history_command(p, {EEG.chanlocs.labels});
+catch ME
+    warning('ascent_compute: no history command (%s).', ME.message);
+    com = '';
 end
 
 % Save dataset with new outputs
@@ -643,11 +890,10 @@ end
 % tmp.data = EEG.data(:, s1:s2)) inherit EEG.filename/filepath, so the save
 % silently replaced the ORIGINAL .set on disk with the one-block copy.
 % Behaviour now:
-%   'save', 'auto' (default): save ONLY when the dataset has not been
-%       resampled/referenced/filtered/sliced since load, i.e. when saving is
-%       actually safe; otherwise SKIP with a notice (outputs are in EEG.ascent
-%       in memory either way - callers who need them on disk should save under
-%       their own filename).
+%   'save', 'auto' (default): save ONLY when the data in memory are identical
+%       to the data in the file, i.e. when saving is actually safe; otherwise
+%       SKIP with a notice (outputs are in EEG.ascent in memory either way -
+%       callers who need them on disk should save under their own filename).
 %   'save', 'never': never touch disk.
 %   'save', 'always': old behaviour (explicitly requested overwrite).
 if isfield(p, 'save') && ~isempty(p.save)
@@ -663,12 +909,12 @@ switch saveOpt
         doSave = true;
     case 'auto'
         % Save ONLY when the in-memory dataset still matches the file it
-        % claims to come from (channel count, sample count, event count).
-        % The known destructive pattern - batch scripts computing on a
-        % SLICED copy that inherited filename/filepath - always changes
-        % pnts and/or events, and is thereby refused. A plain GUI flow
-        % (load -> compute -> save, no processing in between) still saves
-        % exactly as before. Anything that cannot be verified is not saved.
+        % claims to come from: channel count, sample count, event count,
+        % then the data themselves (filtering, re-referencing, IC removal
+        % and interpolation leave the three counts unchanged). A plain GUI
+        % flow (load -> compute -> save, no processing in between) still
+        % saves exactly as before. Anything that cannot be verified is not
+        % saved.
         try
             assert(~isempty(EEG.filename) && ~isempty(EEG.filepath));
             % never the sample dataset shipped with the plugin
@@ -686,6 +932,15 @@ switch saveOpt
             sigNow  = sprintf('%d:%d:%d', EEG.nbchan, EEG.pnts, numel(EEG.event));
             sigFile = sprintf('%d:%d:%d', S0.nbchan, S0.pnts, numel(S0.event));
             doSave = strcmp(sigNow, sigFile);
+            if doSave
+                S1 = pop_loadset('filename', EEG.filename, 'filepath', EEG.filepath, ...
+                    'verbose', 'off', 'check', 'off');
+                if ischar(S1.data), S1 = eeg_checkset(S1, 'loaddata'); end
+                doSave = isequaln(single(EEG.data(:)), single(S1.data(:)));
+                if ~doSave
+                    disp('The data differ from the file on disk: not overwriting it.');
+                end
+            end
         catch
             doSave = false;   % cannot verify -> do not risk overwriting
         end
@@ -694,8 +949,12 @@ switch saveOpt
         doSave = false;
 end
 if doSave
-    disp("Overwriting .set dataset to save the ASCENT outputs you computed. Note that this does not affect the rest of your EEG dataset.")
-    EEG = pop_saveset(EEG, 'filename', EEG.filename, 'filepath', EEG.filepath);
+    disp("Saving the ASCENT outputs in the .set file (the data are unchanged; the file is rewritten from the current EEG structure).")
+    try
+        EEG = pop_saveset(EEG, 'filename', EEG.filename, 'filepath', EEG.filepath);
+    catch ME
+        warning('ascent_compute: could not save the dataset (%s); the outputs are in EEG.ascent.', ME.message);
+    end
 else
     disp("ASCENT outputs kept in EEG.ascent (in memory only; dataset on disk NOT overwritten).")
 end
@@ -705,13 +964,330 @@ fprintf('Time to compute: %.2f minutes.\n', toc(tstart)/60);
 disp('All outputs are stored in EEG.ascent.');
 
 
+%% Command history
+function want = clean_labels(chanlist)   % no closing END, as below
+% Labels as a cell column, without blanks; labels may contain spaces
+want = strtrim(cellstr(string(chanlist(:))));
+want(cellfun(@isempty, want)) = [];
+
+
+function s = literal(v)
+% MATLAB expression for a setting value, exact when replayed
+if ischar(v) || isstring(v)
+    s = sprintf('''%s''', strrep(char(v), '''', ''''''));
+else
+    s = mat2str(v);
+    if ~isequal(str2num(s), v), s = mat2str(v, 17); end %#ok<ST2NM>
+end
+
+
+function s = time_to_scales(t, fs, strict)
+% Whole-sample scale factors for time scales t (seconds) at fs Hz. Scales
+% shorter than one sample are an error when given ('timescales'), and are
+% dropped with a warning when derived from 'timebase'.
+f = t(:)' * fs;
+s = round(f);
+if any(s < 1)
+    if strict
+        error('ascent_compute: time scale(s) %s s shorter than one sample at %g Hz.', mat2str(t(s < 1), 4), fs);
+    end
+    warning('ascent_compute: time scale(s) %s s are shorter than one sample at %g Hz and are left out.', ...
+        mat2str(t(s < 1), 4), fs);
+    f = f(s >= 1); s = s(s >= 1);
+    if isempty(s), error('ascent_compute: no time scale of at least one sample at %g Hz.', fs); end
+end
+moved = abs(s - f) ./ f > .05;
+if any(moved)
+    warning('ascent_compute: at %g Hz, the time scale(s) %s s become %s s (whole samples).', ...
+        fs, mat2str(f(moved) / fs, 4), mat2str(s(moved) / fs, 4));
+end
+su = unique(s);
+if numel(su) < numel(s)
+    dup = su(histcounts(s, [su - .5, su(end) + .5]) > 1);
+    warning(['ascent_compute: at %g Hz, time scales %s s fall on the same number of samples (%s) and ' ...
+        'are computed once. Use .timescales to align datasets.'], fs, ...
+        mat2str(f(ismember(s, dup)) / fs, 4), mat2str(dup));
+end
+s = su;
+
+
+function keys = setting_keys()
+% p field and the name ascent_get_params reads it under, for every setting
+keys = { ...
+    'domain','domain'; 'tau','tau'; 'm','m'; 'r','r'; 'vis','vis'; 'parallel','parallel'; ...
+    'progress','progress'; 'coarsing','coarsing'; 'num_scales','num_scales'; ...
+    'timescales','timescales'; 'kmax','kmax'; 'timebase','timebase'; ...
+    'IncludeScale1','includescale1'; 'zNorm','znorm'; 'filter_mode','filter_mode'; ...
+    'FilterType','filtertype'; 'StartPoints','startpoints'; 'scaleFreq','scalefreq'; ...
+    'TimeWin','timewin'; 'TimeStep','timestep'; 'TimeOnly','timeonly'; 'n','n'; ...
+    'kernel_meth','kernel'; 'blocksize','blocksize'; 'fuzzy_mode','fuzzy_mode'; ...
+    'freqRange','freqrange'; 'winSec','winsec'; 'psdOverlap','overlap'; 'windowType','window'; ...
+    'aperiodicMode','aperiodicmode'; 'fitFreqRange','fitfreqrange'; 'maxPeaks','maxpeaks'; ...
+    'minPeakHeight','minpeakheight'; 'peakThreshold','peakthreshold'; ...
+    'peakWidthLimits','peakwidthlimits'; 'correctAperiodic','correctaperiodic'; ...
+    'alphaBand','alphaband'; 'timeResolved','timeresolved'; 'slidWinSec','slidwinsec'; ...
+    'slidOverlap','slidoverlap'; 'slidNAvg','slidnavg'; ...
+    'slidPeakWidthLimits','slidpeakwidthlimits'; 'spectralCovariates','spectralcovariates'; ...
+    'surrogates','surrogates'; 'surrogateMethod','surrogatemethod'; 'surrogateSeed','surrogateseed'; ...
+    'surrogateMatchEnds','surrogatematchends'; ...
+    'save','save'};
+
+
+function com = history_command(p, allLabels)
+% One name-value pair per setting that was used, as ascent_get_params reads them
+keys = setting_keys();
+want = clean_labels(p.chanlist);
+if isempty(want) || isequal(want(:), allLabels(:))
+    chans = '''all''';
+else
+    chans = ['{' strjoin(cellfun(@literal, want, 'UniformOutput', false), ',') '}'];
+end
+com = sprintf('EEG = ascent_compute(EEG, ''measure'', ''%s'', ''chanlist'', %s', p.measure, chans);
+for k = 1:size(keys,1)
+    v = p.(keys{k,1});
+    if isempty(v), continue, end
+    com = sprintf('%s, ''%s'', %s', com, keys{k,2}, literal(v));
+end
+com = [com ');'];
+
+
+%% Surrogate test: the same measure, with the same settings, on surrogates
+function st = surrogate_test(EEG, p, measure, data, isICA, chanIdx, orig)
+n    = p.surrogates;
+rs   = RandStream('mt19937ar', 'Seed', p.surrogateSeed);   % one reproducible sequence
+args = {'measure', p.measure, 'chanlist', p.chanlist};
+keys = setting_keys();
+for k = 1:size(keys,1)
+    v = p.(keys{k,1});
+    if ~isempty(v), args = [args, keys(k,2), {v}]; end %#ok<AGROW>
+end
+args = [args, {'vis', false, 'save', 'never', 'spectralcovariates', false, 'surrogates', 0, 'progress', false}];
+fprintf('Surrogate test: %s on %d %s surrogates (seed %g)...\n', measure, n, p.surrogateMethod, p.surrogateSeed);
+ws = warning('off', 'all');   % the same warnings as for the original, n times
+restoreWarnings = onCleanup(@() warning(ws));
+% The segment whose ends match; the measure is recomputed on it, so that the
+% original and the surrogates have the same samples
+idx = 1:size(data,2);
+if p.surrogateMatchEnds, idx = surrogate_segment(data); end
+trimmed = numel(idx) < size(data,2);
+if trimmed
+    EEG  = segment_dataset(EEG, idx);
+    data = data(:, idx);
+end
+gauss = strcmp(p.surrogateMethod, 'gaussphase');
+if gauss
+    [~, sinfo] = compute_surrogates(data, 'Method', 'gaussphase', 'N', 1, 'Seed', 0);
+    data = sinfo.tested;          % the rank-Gaussianized signals
+    EEG  = with_signals(EEG, isICA, chanIdx, data);
+end
+if trimmed || gauss               % the original is the measure of the signal tested
+    evalc('E = ascent_compute(EEG, args{:});');
+    orig = E.ascent.(measure).data;
+end
+isStruct = isstruct(orig);
+if isStruct, fn = fieldnames(orig)'; else, fn = {'data'}; end
+vals  = cell(1, numel(fn));
+iters = nan(1, n);
+for k = 1:n
+    % data are already transformed for 'gaussphase': phase-randomize them
+    m = p.surrogateMethod; if strcmp(m, 'gaussphase'), m = 'phase'; end
+    [Sk, sinfo] = compute_surrogates(data, 'Method', m, 'Stream', rs);
+    iters(k) = sinfo.iterations;
+    E = with_signals(EEG, isICA, chanIdx, Sk);
+    evalc('E = ascent_compute(E, args{:});');
+    out = E.ascent.(measure).data;
+    for f = 1:numel(fn)
+        if isStruct, v = out.(fn{f}); else, v = out; end
+        vals{f} = cat(3, vals{f}, v);
+    end
+    if p.progress, fprintf('  surrogate %d/%d done\n', k, n); end
+end
+clear restoreWarnings
+st = struct('method', p.surrogateMethod, 'n', n, 'seed', p.surrogateSeed, 'iterations', iters, ...
+    'samples', idx([1 end]), 'n_samples', numel(idx), ...
+    'note', ['diff = original - surrogate mean on the segment tested; z = diff/(sd*sqrt(1+1/n)), ' ...
+             'about t with n-1 df under the null; p = two-sided rank p of |value - mean of all n+1|, ' ...
+             'exact under the null, at least 1/(n+1)']);
+for f = 1:numel(fn)
+    if isStruct, o = orig.(fn{f}); else, o = orig; end
+    V  = vals{f};
+    mu = mean(V, 3, 'omitnan');
+    sd = std(V, 0, 3, 'omitnan');
+    % Under the null the original and the n surrogates are exchangeable, so the
+    % rank test centres on the mean of all n+1 values (centring on the
+    % surrogates alone pulls the centre toward each surrogate: 6.2% of p <= .05)
+    ma = mean(cat(3, V, o), 3, 'omitnan');
+    r  = struct('original', o, 'mean', mu, 'sd', sd, 'diff', o - mu, ...
+        'z', (o - mu) ./ (sd * sqrt(1 + 1/n)), ...
+        'p', (1 + sum(abs(V - ma) >= abs(o - ma), 3)) ./ (n + 1), 'values', V);
+    if isStruct, st.(fn{f}) = r;
+    else, for g = fieldnames(r)', st.(g{1}) = r.(g{1}); end
+    end
+end
+
+
+function E = with_signals(EEG, isICA, chanIdx, X)
+% The dataset with the analysed signals replaced by X
+E = EEG; E.filename = ''; E.filepath = '';
+if isICA
+    E.icaact = reshape(cast(X, 'like', EEG.icaact), size(EEG.icaact));
+else
+    E.data(chanIdx,:) = cast(X, 'like', EEG.data);
+end
+
+
+function E = segment_dataset(EEG, idx)
+% The dataset restricted to samples idx of its (flattened) time axis
+E = EEG; E.filename = ''; E.filepath = '';
+E.data = reshape(EEG.data, size(EEG.data,1), []);
+E.data = E.data(:, idx);
+if ~isempty(EEG.icaact)
+    A = reshape(EEG.icaact, size(EEG.icaact,1), []);
+    E.icaact = A(:, idx);
+end
+E.pnts = numel(idx); E.trials = 1; E.xmin = 0; E.xmax = (E.pnts-1) / E.srate;
+E.times = (0:E.pnts-1) / E.srate * 1000;
+E.event = []; E.epoch = []; E.urevent = [];
+
+
+%% Spectral covariates: aperiodic fit and alpha power of the analysed signals
+function cv = spectral_covariates(data, fs, p)   % no closing END, as below
+% A signal with no usable data has no spectrum: NaN, not a perfect flat fit
+dead = any(~isfinite(data), 2) | ~(std(double(data), 0, 2) > 0);
+data(dead,:) = 0;
+[psd, freqs] = compute_psd(data, fs, 'freqRange', p.freqRange, 'winSec', p.winSec, ...
+    'overlap', p.psdOverlap, 'window', p.windowType, 'detrend', true, ...
+    'Parallel', p.parallel, 'Progress', false);
+nBins = nnz(freqs >= p.fitFreqRange(1) & freqs <= p.fitFreqRange(2));
+if nBins < 20
+    warning(['ascent_compute: only %d frequency bins in the aperiodic fit range at %g Hz: the ' ...
+        'covariates are unreliable (set ''freqrange'' and ''fitfreqrange'').'], nBins, fs);
+end
+[cv.exponent, cv.offset, fi] = compute_AperiodicFit(freqs, psd, ...
+    'FreqRange', p.fitFreqRange, 'AperiodicMode', p.aperiodicMode, 'MaxPeaks', p.maxPeaks, ...
+    'MinPeakHeight', p.minPeakHeight, 'PeakThreshold', p.peakThreshold, ...
+    'PeakWidthLimits', p.peakWidthLimits, 'Parallel', p.parallel, 'Progress', false);
+if strcmpi(p.aperiodicMode, 'knee')
+    [cv.alpha_raw, cv.alpha_osc] = compute_AperiodicBandPower(freqs, psd, cv.exponent, ...
+        cv.offset, p.alphaBand, cellfun(@(k) k(2), fi.knee));
+else
+    [cv.alpha_raw, cv.alpha_osc] = compute_AperiodicBandPower(freqs, psd, cv.exponent, ...
+        cv.offset, p.alphaBand);
+end
+% Largest fitted peak inside the alpha band ([CF power BW] per peak)
+cv.alpha_peak_freq = nan(size(cv.exponent));
+for k = 1:numel(fi.peak_params)
+    pk = fi.peak_params{k};
+    if isempty(pk), continue, end
+    in = pk(:,1) >= p.alphaBand(1) & pk(:,1) <= p.alphaBand(2);
+    if any(in)
+        pk = pk(in,:); [~, j] = max(pk(:,2));
+        cv.alpha_peak_freq(k) = pk(j,1);
+    end
+end
+cv.r2            = fi.r_squared;
+for f = {'exponent','offset','alpha_raw','alpha_osc','alpha_peak_freq','r2'}
+    cv.(f{1})(dead) = NaN;
+end
+cv.alphaBand     = p.alphaBand;
+cv.freqRange     = p.fitFreqRange;
+cv.aperiodicMode = p.aperiodicMode;
+cv.alpha_osc_rule = 'alpha_raw minus the fitted aperiodic power (subtraction)';
+
+
+%% Frequency kept at each scale, for the plot labels
+function sf = scale_frequencies(measure, scales, fs, coarsing, info)
+% sf.hz: [nScales x 1] upper frequency (Hz) or [nScales x 2] band; empty when
+% the scales have no frequency mapping. sf.approx: true for coarse-graining.
+sf = struct('hz', [], 'approx', false);
+nyq = fs/2;
+isSDvar = ~isempty(coarsing) && contains(lower(coarsing), {'std','sd','standard deviation','var'});
+if strcmpi(measure, 'mmse') && isstruct(info) && isfield(info, 'filter_mode') ...
+        && ~strcmpi(info.filter_mode, 'none')
+    if strcmpi(info.filter_mode, 'lowpass'), sf.hz = info.bands(:,2);
+    else,                                    sf.hz = info.bands;
+    end
+    return
+end
+if isSDvar
+    warning(['ascent_compute: no frequency labels for SD or variance coarse-graining: the SD ' ...
+        'of each window is not a filter, so a scale has no frequency range.']);
+    return
+end
+if ~iscell(scales),                                  sc = double(scales(:));
+elseif isstruct(info) && isfield(info, 'scales'),    sc = double(info.scales(:));
+else,                                                sc = 2:numel(scales)+1;
+end
+sf.hz     = nyq ./ sc(:);
+sf.approx = true;
+warning(['ascent_compute: scale frequencies are approximate. Averaging s samples is a weak ' ...
+    'low-pass filter (gain -3.9 dB at Nyquist/s, side lobes about -13 dB), so activity above ' ...
+    'Nyquist/s leaks into scale s and aliases. Each label is the upper limit Nyquist/s; the ' ...
+    'entropy at a scale still depends on all the power below it (Kosciessa et al. 2020).']);
+
+
 %% Dataset checks (before computing)
-function check_dataset(EEG)   % no closing END: the main function has none
+function hasLocs = check_dataset(EEG)   % no closing END: the main function has none
 if isempty(EEG) || ~isfield(EEG,'data') || isempty(EEG.data), error('Empty dataset.'); end
 if isempty(EEG.chanlocs) || isempty(EEG.chanlocs(1).labels), error('No channel labels.'); end
-if ~isfield(EEG.chanlocs,'X') || isempty(EEG.chanlocs(1).X)
-    error("Electrode locations are required. Go to 'Edit > Channel locations' and import coordinates.");
+% Locations are needed for the scalp maps only: for signals such as source
+% time series or ECG, the figures show bar charts by label instead
+hasLocs = isfield(EEG.chanlocs,'X') && any(arrayfun(@(c) ~isempty(c.X), EEG.chanlocs));
+if ~hasLocs
+    warning(['ascent_compute: no electrode locations, so bar charts by label replace the scalp ' ...
+        'maps. For scalp maps, import coordinates in Edit > Channel locations.']);
 end
 if isempty(EEG.ref)
     warning('EEG data not referenced. Referencing is strongly recommended (e.g., average-reference).');
+end
+
+
+%% Sampling rate and length (before computing)
+function check_rate_and_length(measure, fs, nPts, inTime, isMultiscale, scaleList, defScales, m, timeOnly)
+% Warnings on the sampling rate and the data length, from the 2026 simulation
+% and test-retest study (assess_rate_and_length.m). Identifiers
+% 'ascent:samplingRate' and 'ascent:shortData' turn them off.
+persistent warnedRates
+
+% Rate: once per MATLAB session and rate (not for the aperiodic fit, in Hz)
+ws = warning('query', 'ascent:samplingRate');
+if ~strcmpi(measure, 'aperiodic') && abs(fs - 256) > 1e-9 && ~inTime && ~any(warnedRates == fs) && strcmp(ws.state, 'on')
+    warnedRates(end+1) = fs;   % only when shown: a silenced call does not use it up
+    warning('ascent:samplingRate', ['ascent_compute: data at %g Hz. Entropy and fractal values ' ...
+        'depend on the sampling rate (on simulated EEG, the same settings at 512-1024 Hz moved ' ...
+        'them by a median 1-5 between-subject SDs from their value at 256 Hz). Compare data recorded ' ...
+        'at one rate only. To pool rates, low-pass every dataset below the lowest rate''s ' ...
+        'anti-alias corner and resample all of them to one rate (pop_resample), which was ' ...
+        'exact on band-limited data. ''timebase'' and ''timescales'' come close only at 2 or 4 ' ...
+        'times the reference rate for MFE, CMFE, RCMFE with mean coarse-graining, RCmvMFE, ' ...
+        'mvFuzzEn and HigFracDim, and at 2 times for mMSE. This ' ...
+        'warning is shown once per rate and session.'], fs);
+end
+
+% Length
+if timeOnly, return; end
+dur = nPts / fs;
+if dur < 20 && ~strcmpi(measure, 'fracdim')
+    warning('ascent:shortData', ['ascent_compute: %.3g s of data. On 40 eyes-closed recordings, ' ...
+        'the lower bound of split-half reliability (ICC) reached .75 at 20 s for SampEn, FuzzEn, ' ...
+        'HigFracDim, mvFuzzEn, the aperiodic fit and scale 2 of the multiscale measures, and ' ...
+        'coarse scales need more (ExSEnt stayed below .7 at every length). Use at least 20 s, ' ...
+        'and the same length in every condition.'], dur);
+end
+if isMultiscale && any(strcmpi(measure, {'mse', 'mmse'}))
+    if strcmpi(measure, 'mse'), mname = 'MSE'; else, mname = 'mMSE'; end
+    if isempty(scaleList), sc = defScales; else, sc = scaleList(:)'; end
+    need = 30^m;   % samples per coarse-grained series (900 for m = 2, as Grandy et al. 2016 advise)
+    short = sc(nPts ./ sc < need);
+    if ~isempty(short)
+        warning('ascent:shortData', ['ascent_compute: from scale %d, %s has fewer than %d samples per ' ...
+            'coarse-grained series (30^m for m = %d; %d samples at %g Hz). Sample entropy is ' ...
+            'biased and noisy there: on simulated EEG it needed about 900-1500 samples per series ' ...
+            '(%.3g s at scale %d). Read these scales with care or use more data.'], ...
+            short(1), mname, need, m, nPts, fs, need * max(sc) / fs, max(sc));
+    elseif strcmpi(measure, 'mse') && dur < 30 && any(sc >= 5) && dur >= 20
+        warning('ascent:shortData', ['ascent_compute: %.3g s of data. On 40 eyes-closed ' ...
+            'recordings, MSE needed 30 s for a split-half reliability (ICC) lower bound of .75 ' ...
+            'from scale 5.'], dur);
+    end
 end

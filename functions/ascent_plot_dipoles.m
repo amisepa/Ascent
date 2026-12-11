@@ -1,4 +1,4 @@
-function ascent_plot_dipoles(vals, icinfo, dipfit, measure, fs, scales, rv_thresh)
+function ascent_plot_dipoles(vals, icinfo, dipfit, measure, fs, scales, rv_thresh, scaleLabel)
 % ascent_plot_dipoles  Equivalent dipoles of the ICs, colored by a measure, and the
 % measure by brain lobe.
 %
@@ -10,6 +10,7 @@ function ascent_plot_dipoles(vals, icinfo, dipfit, measure, fs, scales, rv_thres
 %   measure  name for the titles and color bar (e.g. 'RCMFE', 'Aperiodic exponent')
 %   fs       font size (points)
 %   scales   scale values of the columns of vals (multiscale only)
+%   scaleLabel  x-axis label of the scale curves (default 'Scale')
 %
 % Dipolar ICs (RV < rv_thresh, default 0.15) located inside the brain are drawn on
 % the MNI template: color = the measure (its mean across scales for multiscale
@@ -22,6 +23,7 @@ function ascent_plot_dipoles(vals, icinfo, dipfit, measure, fs, scales, rv_thres
 % Copyright (C) 2021-2026 Cedric Cannard. ASCENT EEGLAB plugin, GNU GPL v3 or later (see LICENSE).
 
 if nargin < 6, scales = []; end
+if nargin < 8 || isempty(scaleLabel), scaleLabel = 'Scale'; end
 if nargin < 7 || isempty(rv_thresh), rv_thresh = 0.15; end
 if isempty(icinfo) || isempty(dipfit), return; end
 if ~isfield(dipfit, 'coordformat') || ~strcmpi(dipfit.coordformat, 'MNI'), return; end   % warned by ascent_ic_info
@@ -182,7 +184,7 @@ end
 
 if multi
     xlim(ax1,[scales(1) scales(end)]);
-    xlabel(ax1,'Scale'); ylabel(ax1,measure,'Interpreter','none');
+    xlabel(ax1,scaleLabel); ylabel(ax1,measure,'Interpreter','none');
     title(ax1,sprintf('Scale-resolved %s by AAL lobe  (mean %s SEM)', measure, char(177)),'Interpreter','none');
     set(ax1,'TickDir','out');
 end

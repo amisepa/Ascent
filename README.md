@@ -32,7 +32,7 @@ All algorithms were modified to significantly increase computation speed while p
 
 ## Installation
 
-Requires MATLAB and EEGLAB. Download or clone this repository into the `plugins` folder of EEGLAB and restart EEGLAB. An **ASCENT** menu then appears in the EEGLAB menu bar.
+Requires MATLAB with the Signal Processing and the Statistics and Machine Learning toolboxes, and EEGLAB. The Parallel Computing Toolbox is optional. Download or clone this repository into the `plugins` folder of EEGLAB and restart EEGLAB. An **ASCENT** menu then appears in the EEGLAB menu bar.
 
 ## Getting started
 
@@ -56,15 +56,15 @@ For the aperiodic measure, this window sets the power spectrum estimation and th
 
 <img alt="Aperiodic parameters" src="img/gui_aperiodic.png" width="290" />
 
-5. The outputs are plotted and stored in `EEG.ascent.<measure>` (e.g., `EEG.ascent.RCMFE.data`, channels x scales). The dataset with its outputs is added to EEGLAB, and the command is saved in the EEGLAB history (type `eegh`), so that the same analysis can be run from a script. If the dataset was not modified since it was loaded, the outputs are also saved in its .set file.
+5. The outputs are plotted and stored in `EEG.ascent.<measure>` (e.g., `EEG.ascent.RCMFE.data`, channels x scales). The dataset with its outputs is added to EEGLAB, and the command is saved in the EEGLAB history (type `eegh`), so that the same analysis can be run from a script. If the data are identical to those in the dataset's .set file, the outputs are also saved in that file (except for the sample dataset, which stays as shipped).
 
-For the multiscale measures, the figure shows the entropy of each channel at each scale with the high-entropy cluster outlined, the scalp topography of this cluster, and its mean entropy across scales. Below, RCMFE computed on the sample dataset:
+For the multiscale measures, the figure shows the entropy of each channel at each scale with the high-entropy cluster marked in the margins, the scalp topography of this cluster, and its mean entropy across scales. Below, RCMFE computed on the sample dataset:
 
 <img alt="RCMFE on the sample dataset" src="img/example_rcmfe.png" width="70%" />
 
 ## Tutorial: each measure on the sample dataset
 
-The commands below compute each measure on the sample dataset provided with the plugin (64-channel BioSemi, 75 s of resting state with eyes closed, with an ICA decomposition and dipole fits), with the settings used in the paper. Each call plots its outputs (`'vis', false` to turn this off) and stores them in `EEG.ascent.<measure>`. See `help ascent_compute` for all parameters and `ascent_tutorial.m` for more options.
+The commands below compute each measure on the sample dataset provided with the plugin (64-channel BioSemi, 75 s of resting state with eyes closed, with an ICA decomposition and dipole fits); the settings of the group analysis in the paper are in `ascent_group_analysis.m`. Each call plots its outputs (`'vis', false` to turn this off) and stores them in `EEG.ascent.<measure>`. See `help ascent_compute` for all parameters and `ascent_tutorial.m` for more options.
 
 ```matlab
 eeglab nogui
@@ -106,7 +106,7 @@ Left: exponent and offset topographies, their correlation across channels, raw a
 
 ```matlab
 EEG = ascent_compute(EEG, 'measure', 'MSE',   'coarsing', 'mean', 'num_scales', 30);  % multiscale entropy
-EEG = ascent_compute(EEG, 'measure', 'mMSE',  'coarsing', 'mean', 'num_scales', 30);  % modified MSE
+EEG = ascent_compute(EEG, 'measure', 'mMSE',  'num_scales', 30);  % modified MSE (low-pass; 'filter_mode', 'narrowband' for the band-pass check)
 EEG = ascent_compute(EEG, 'measure', 'MFE',   'coarsing', 'mean', 'num_scales', 30);  % multiscale fuzzy entropy
 
 % Refined composite multiscale fuzzy entropy, with mean and standard deviation
@@ -118,13 +118,15 @@ EEG.ascent.RCMFE.data                                % channels x scales
 EEG.ascent.RCMFE.scales
 ```
 
-The figure shows the entropy of each channel at each scale, with the high-entropy cluster outlined in orange (channels whose entropy exceeds the 75th percentile over the cluster's scales), its scalp topography, and its mean entropy across scales. Top: mean coarse-graining. Bottom: standard deviation coarse-graining.
+The figure shows the entropy of each channel at each scale, its scalp topography over the cluster's scales, and the cluster's mean entropy across scales. The cluster (the scales whose mean over channels is in the top quarter, and the channels whose entropy over those scales exceeds the 75th percentile) is marked in the margins only, so that the heatmap shows the data unchanged: a bar above it spans the cluster's scales, and a tick beside each row marks its channels. Top: mean coarse-graining. Bottom: standard deviation coarse-graining.
 
 <img alt="RCMFE on channels" src="img/fig2_rcmfe_channels.png" width="70%" />
 
 The cluster threshold can be changed when plotting again, e.g. `ascent_plot(EEG.ascent.RCMFE.data, EEG.chanlocs, 'RCMFE', EEG.ascent.RCMFE.scales, 'ClusterThresh', 0.9)`.
 
 ### Independent components and dipoles
+
+Entropy depends on the power spectrum: slow, high-power activity such as alpha and the 1/f slope lowers it (Kosciessa et al., 2020; Courtiol et al., 2016). Every entropy and fractal measure therefore saves, next to its result, the aperiodic exponent and offset and the alpha power of the same signals in `EEG.ascent.<measure>.covariates`, so that a group analysis can test entropy with them as covariates. On ICs, offset and alpha power depend on the arbitrary scale of each IC, so compare them within an IC only. This adds the time of one aperiodic fit to each computation (`'spectralcovariates', false` to skip). To test whether a result reflects more than the spectrum, `'surrogates', 19` (or more) also computes the measure on spectrum-preserving surrogates and saves, in `EEG.ascent.<measure>.surrogates`, the surrogate mean and SD, the original minus the surrogate mean, a z-score and a rank p-value per channel and scale. This costs one computation of the measure per surrogate. By default each signal is rank-transformed to a Gaussian distribution and phase-randomized with the same phases for all signals, on a segment whose ends match (Theiler et al., 1992; Prichard & Theiler, 1994), so that the test is about the dynamics and not the amplitude distribution. On simulated signals (100 per case, SampEn, 19 surrogates) this rejected 5-6% of linear signals, Gaussian or distorted, and 100% of a noisy chaotic map; plain phase randomization (`'surrogatemethod', 'phase'`) rejected all distorted linear signals, and IAAFT (`'iaaft'`; Schreiber & Schmitz, 1996) 20% of Gaussian and all distorted ones. The p-value ranks the original's distance from the mean of all N+1 values, which is exact when the null hypothesis holds. Multiscale figures can label each scale with the frequencies it keeps (`'scalefreq', true`). This is on by default for mMSE, where a filter sets them. With mean or median coarse-graining the labels are approximate, because averaging is a weak filter, and ASCENT says so; SD and variance coarse-graining have no frequency mapping. In all cases the entropy at a scale depends on all the power it keeps, not only on the labeled upper limit.
 
 Any measure can be computed on the independent components (ICs) instead of the scalp channels with `'domain', 'ica'`. IC results are back-projected to the scalp for the topographies. When the dataset has ICLabel classifications, the ICs classified as brain are marked with a dot. When it has dipole fits (DIPFIT), every measure except the multivariate ones adds a figure with the equivalent dipoles of the dipolar ICs (residual variance < 15%) located inside the brain on the MNI template: color shows the value of each IC (its mean across scales for multiscale measures, the exponent for the aperiodic fit), size the goodness of fit, and shape the ICLabel class (circles: brain; squares: other classes). Each dipole is labeled with its region in the AAL atlas, and the table of ICLabel classes, residual variances and regions is printed and saved in `EEG.ascent.<measure>.ic_info`. ASCENT also warns when the channel locations are not coregistered with the MNI head model (e.g., EEGLAB coordinates used with an identity transform).
 
@@ -145,6 +147,12 @@ These are computed jointly over the selected channels and can be very long with 
 EEG = ascent_compute(EEG, 'measure', 'mvFuzzEn', 'chanlist', {'Fz' 'Cz' 'Pz' 'Oz'});
 EEG = ascent_compute(EEG, 'measure', 'RCmvMFE',  'chanlist', {'Fz' 'Cz' 'Pz' 'Oz'}, 'coarsing', 'std', 'num_scales', 10);
 ```
+
+### Sampling rate and data length
+
+Entropy and fractal values depend on the sampling rate, because tau, Higuchi's intervals and the multiscale scales are counted in samples. On simulated EEG, the same settings at 512 or 1024 Hz moved the entropy and fractal measures by a median 1 to 5 between-subject SDs from their value at 256 Hz; the aperiodic fit was not affected. Compare data recorded at one rate. To pool datasets recorded at different rates, low-pass all of them below the anti-alias corner of the lowest rate and resample them to one rate (`pop_resample`): on band-limited data this gave the same values as data recorded at that rate. `'timebase', 256` counts lags, intervals and scales as at 256 Hz instead, and `'timescales'` gives the multiscale scales in seconds (e.g., `(2:30)/256`; multiscale measures only). They came close to the 256-Hz values at 512 and 1024 Hz for MFE, CMFE, RCMFE with mean coarse-graining, RCmvMFE, mvFuzzEn (`'timebase'`) and HigFracDim (`'timebase'`), and at 512 Hz only for mMSE. They were approximate at 250, 500 and 1000 Hz, and no substitute for resampling with MSE, RCMFE with SD coarse-graining, ExSEnt or FracDim; SampEn and FuzzEn were not assessed with them. ASCENT warns once per rate and session when the data are not at 256 Hz, except in the cases where these options came close.
+
+Short data give unreliable values. On 40 eyes-closed recordings, the lower bound of the 95% CI of split-half reliability (ICC) reached .75 with 20 s of data for SampEn, FuzzEn, HigFracDim, mvFuzzEn, the aperiodic fit and scale 2 of the multiscale measures, while ExSEnt (HA and HDA) stayed below .7 at every length. MSE needed 30 s at scale 5, the coarse scales of MFE, CMFE and RCMFE reached an ICC of about .8 (lower bound about .7) at 30 s, and mMSE stayed below .5 from scale 10 at 30 s. On simulated EEG, MSE and mMSE needed about 900 to 1500 samples per coarse-grained series (Grandy et al., 2016, advise 900 for m = 2), while the fuzzy measures needed far fewer. Box-counting FD was unreliable at every length and changes with the length itself, so compare it only between signals of equal length. ASCENT warns below 20 s, for MSE from scale 5 below 30 s, and for MSE and mMSE from the first scale whose coarse-grained series has fewer than 30^m samples. Use the same length in every condition.
 
 ## Please cite
 
@@ -185,15 +193,20 @@ Power spectral density, raw (first) and after removing the aperiodic component (
 - Chen, W., Zhuang, J., Yu, W., & Wang, Z. (2009). Measuring complexity using FuzzyEn, ApEn, and SampEn. *Medical Engineering & Physics*, 31, 61-68.
 - Costa, M. D., & Goldberger, A. L. (2015). Generalized multiscale entropy analysis: Application to quantifying the complex volatility of human heartbeat time series. *Entropy*, 17, 1197-1203.
 - Costa, M., Goldberger, A. L., & Peng, C.-K. (2002). Multiscale entropy analysis of complex physiologic time series. *Physical Review Letters*, 89, 068102.
+- Courtiol, J., Perdikis, D., Petkoski, S., Müller, V., Huys, R., Sleimen-Malkoun, R., & Jirsa, V. K. (2016). The multiscale entropy: Guidelines for use and interpretation in brain signal analysis. *Journal of Neuroscience Methods*, 273, 175-190.
 - Delorme, A., & Makeig, S. (2004). EEGLAB: An open source toolbox for analysis of single-trial EEG dynamics including independent component analysis. *Journal of Neuroscience Methods*, 134, 9-21.
 - Donoghue, T., Haller, M., Peterson, E. J., et al. (2020). Parameterizing neural power spectra into periodic and aperiodic components. *Nature Neuroscience*, 23, 1655-1665.
 - Esteller, R., Vachtsevanos, G., Echauz, J., & Litt, B. (2001). A comparison of waveform fractal dimension algorithms. *IEEE Transactions on Circuits and Systems I*, 48, 177-183.
 - Flood, M. W., & Grimm, B. (2021). EntropyHub: An open-source toolkit for entropic time series analysis. *PLoS ONE*, 16, e0259448.
+- Grandy, T. H., Garrett, D. D., Schmiedek, F., & Werkle-Bergner, M. (2016). On the estimation of brain signal entropy from sparse neuroimaging data. *Scientific Reports*, 6, 23073.
 - Higuchi, T. (1988). Approach to an irregular time series on the basis of the fractal theory. *Physica D*, 31, 277-283.
 - Kamali, S., Baroni, F., & Varona, P. (2026). ExSEnt: Extrema-segmented entropy analysis of time series. *Nonlinear Dynamics*, 114, 980.
 - Kloosterman, N. A., Kosciessa, J. Q., Lindenberger, U., Fahrenfort, J. J., & Garrett, D. D. (2020). Boosts in brain signal variability track liberal shifts in decision bias. *eLife*, 9, e54201.
 - Kosciessa, J. Q., Kloosterman, N. A., & Garrett, D. D. (2020). Standard multiscale entropy reflects neural dynamics at mismatched temporal scales: What's signal irregularity got to do with it? *PLoS Computational Biology*, 16, e1007885.
+- Prichard, D., & Theiler, J. (1994). Generating surrogate data for time series with several simultaneously measured variables. *Physical Review Letters*, 73, 951-954.
 - Richman, J. S., & Moorman, J. R. (2000). Physiological time-series analysis using approximate entropy and sample entropy. *American Journal of Physiology - Heart and Circulatory Physiology*, 278, H2039-H2049.
+- Schreiber, T., & Schmitz, A. (1996). Improved surrogate data for nonlinearity tests. *Physical Review Letters*, 77, 635-638.
+- Theiler, J., Eubank, S., Longtin, A., Galdrikian, B., & Farmer, J. D. (1992). Testing for nonlinearity in time series: The method of surrogate data. *Physica D*, 58, 77-94.
 - Wilson, L. E., da Silva Castanheira, J., & Baillet, S. (2022). Time-resolved parameterization of aperiodic and periodic brain activity. *eLife*, 11, e77348.
 - Wu, S.-D., Wu, C.-W., Lin, S.-G., Wang, C.-C., & Lee, K.-Y. (2013). Time series analysis using composite multiscale entropy. *Entropy*, 15, 1069-1084.
 

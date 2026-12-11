@@ -101,7 +101,7 @@ if showProgress
 end
 
 % ---------------- Compute per channel ----------------
-if parallelMode && ~isempty(ver('parallel'))
+if parallelMode && has_parallel()
     parfor ch = 1:nchan
         [HD(ch),HA(ch),HDA(ch),info(ch)] = exsent_channel(data(ch,:), m, r, lambda);
         if showProgress

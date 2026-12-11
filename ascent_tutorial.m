@@ -3,8 +3,9 @@
 % Aperiodic Signal Complexity Estimation for Neurophysiological Time series
 % 
 % Please cite when using this plugin or algorithms:
-%   Cannard, C., & Delorme, A. (2022). An open-source EEGLAB plugin for 
-%   computing entropy-based measures on MEEG signals.
+%   Cannard, C., & Delorme, A. (2026). Introducing the ASCENT EEGLAB plugin:
+%   Aperiodic Signal Complexity Estimation for Neurophysiological Time series.
+%   Entropy, 28(12), 1301. https://doi.org/10.3390/e28121301
 % 
 % Copyright (C) 2021-2026 Cedric Cannard. ASCENT EEGLAB plugin, GNU GPL v3 or later (see LICENSE).
 
@@ -107,7 +108,7 @@ EEG = ascent_compute(EEG, 'measure', 'MSE', ...
 EEG = ascent_compute(EEG, 'measure', 'mMSE', ...
     'coarsing', 'mean', ... % 'median' 'mean' 'trimmed mean' 'std' 'var'
     'num_scales', 30, ...
-    'filter_mode', 'none', ...  %  'narrowband' (default), 'none' (normal MSE)
+    'filter_mode', 'none', ...  %  'lowpass' (default), 'narrowband', 'none' (coarse-graining)
     'parallel', true, 'progress', true);
 
 % ascent_plot(EEG.ascent.mMSE.data, EEG.chanlocs,'mMSE',EEG.ascent.mMSE.scales)
@@ -213,7 +214,7 @@ EEG = pop_dipfit_settings(EEG, 'hdmfile', fullfile(dipfitPath,'standard_BEM','st
     'chanfile',fullfile(dipfitPath,'standard_BEM','elec','standard_1005.elc'), ...
     'coord_transform',[0 0 0 0 0 -pi/2 1 1 1],'chansel',1:EEG.nbchan);
 EEG = pop_multifit(EEG, 1:size(EEG.icaweights,1), 'threshold',100, 'dipplot','off'); % include all ICs (the plot does the classic selection with RV<15)
-EEG = pop_saveset(EEG, 'filepath', EEG.filepath, 'filename', EEG.filename);
+EEG = pop_saveset(EEG, 'filepath', tempdir, 'filename', 'ascent_sample_dipfit.set');   % a copy: the shipped sample stays as is
 
 % Same call as above; the dipole/region figure is added now that EEG.dipfit exists.
 % Dipoles are colored by mean entropy and sized by fit quality (1 - RV); with ICLabel

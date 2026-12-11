@@ -18,13 +18,26 @@ function [CMFE, scales] = compute_CMFE(data, varargin)
 %   'num_scales'      : requested number of scales (default = 30)
 %   'zNorm'           : varying-tolerance rescaling, integer 0-4 (default 0 = OFF)
 %                       0  fixed tolerance across scales (classic)
-%                       1  r*std / 2  r*var / 3  r*mad(mean) / 4  r*mad(median)
+%                       1  r*std^n (same as z-scoring each series) / 2  r*var
+%                       3  r*mad(mean)^n / 4  r*mad(median)^n
 %                       A SINGLE tolerance is computed per scale (from the
 %                       unshifted coarse-grained series) and shared across all
 %                       offsets, so the composite average stays coherent.
 %   'IncludeScale1'   : include scale 1 (= plain FuzzEn) (default = false).
 %                       Ignored for 'std'/'var' (single-point spread is undefined).
+%   'scales'          : explicit scale factors, e.g. round(t*fs) for time scales
+%                       t in seconds (default = [], use 'num_scales'). Positive
+%                       integers, used sorted and without repeats; replaces
+%                       'num_scales' and 'IncludeScale1'. Scale 1 is dropped for
+%                       'std'/'var', and scales with fewer than MinSamplesPerBin
+%                       coarse bins are dropped, with a warning.
 %   'MinSamplesPerBin': minimum coarse-grained bins for a valid FE estimate (default = 4)
+%   'StableMinBins'   : an entropy is reported only when every offset series of
+%                       n points has n - m*(tau-1) >= StableMinBins (its m+1
+%                       templates plus m: n when tau = 1; CMFE averages the
+%                       FuzzEn of the s offset series). Below it the scale is
+%                       NaN, with a warning. The default 100 is 10^m for m = 2:
+%                       raise it to 10^m with a larger m.
 %   'Parallel'        : true/false (default = true)
 %   'Progress'        : true/false (default = true)
 %
@@ -67,7 +80,9 @@ p.addParameter('Mode','local',         @(s) any(strcmpi(s,{'local','global'})));
 p.addParameter('num_scales', 30,       @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('zNorm', 0,             @(x) isnumeric(x) && isscalar(x) && ismember(x,0:4));
 p.addParameter('IncludeScale1', false, @(x) islogical(x) && isscalar(x));
+p.addParameter('scales', [],           @(x) isempty(x) || (isnumeric(x) && isreal(x) && isvector(x) && all(isfinite(x)) && all(x>=1) && all(x==round(x))));
 p.addParameter('MinSamplesPerBin', 4,  @(x) isnumeric(x) && isscalar(x) && x>=1);
+p.addParameter('StableMinBins', 100,   @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('Parallel', true,       @(x) islogical(x) && isscalar(x));
 p.addParameter('Progress', true,       @(x) islogical(x) && isscalar(x));
 p.parse(data, varargin{:});
@@ -81,7 +96,9 @@ modeType     = lower(p.Results.Mode);
 nScales_req  = p.Results.num_scales;
 zNorm        = p.Results.zNorm;
 incScale1    = p.Results.IncludeScale1;
+scaleList    = p.Results.scales;
 minBinsHard  = p.Results.MinSamplesPerBin;
+minBinsStable = p.Results.StableMinBins;
 parallelMode = p.Results.Parallel;
 showProg     = p.Results.Progress;
 
@@ -89,38 +106,80 @@ if isstruct(data), X = double(data.data); else, X = double(data); end
 if size(X,1) > size(X,2), X = X.'; end
 [nch, nSamp] = size(X);
 
-S    = max(1, floor(nScales_req));
 maxS = floor(nSamp / max(1, minBinsHard));
-if S > maxS
-    warning('compute_CMFE:ReducingScales', ...
-        'Reducing num_scales from %d to %d to keep >=%d coarse bins at every scale.', ...
-        S, maxS, minBinsHard);
-    S = maxS;
-end
-if S < 1, S = 1; end
-
-% Scale range: skip scale 1 by default (matches MSE/MFE/mMSE). Include it only
-% when explicitly requested and only for mean/median coarse-graining.
 isSpread = ismember(lower(strtrim(coarseType)), {'sd','std','standard deviation','var','variance'});
-if incScale1 && ~isSpread
-    scales = 1:S;
-else
-    if incScale1 && isSpread
-        warning('compute_CMFE: IncludeScale1 ignored for spread coarse-graining (single-point spread is undefined).');
+if isempty(scaleList)
+    S = max(1, floor(nScales_req));
+    if S > maxS
+        warning('compute_CMFE:ReducingScales', ...
+            'Reducing num_scales from %d to %d to keep >=%d coarse bins at every scale.', ...
+            S, maxS, minBinsHard);
+        S = maxS;
     end
-    scales = 2:S;
-end
-if isempty(scales)
-    error('compute_CMFE: not enough samples/scales to compute even scale 2. Provide longer data or increase num_scales.');
+    if S < 1, S = 1; end
+
+    % Scale range: skip scale 1 by default (matches MSE/MFE/mMSE). Include it only
+    % when explicitly requested and only for mean/median coarse-graining.
+    if incScale1 && ~isSpread
+        scales = 1:S;
+    else
+        if incScale1 && isSpread
+            warning('compute_CMFE:Scale1Dropped', 'compute_CMFE: IncludeScale1 ignored for spread coarse-graining (single-point spread is undefined).');
+        end
+        scales = 2:S;
+    end
+    if isempty(scales)
+        error('compute_CMFE:NoScales', 'compute_CMFE: not enough samples/scales to compute even scale 2. Provide longer data or increase num_scales.');
+    end
+else
+    % Explicit scale list (replaces num_scales and IncludeScale1)
+    scales = unique(double(scaleList(:))).';
+    if isSpread && scales(1) == 1
+        warning('compute_CMFE:Scale1Dropped', ...
+            'Dropping scale 1 for spread coarse-graining (single-point spread is undefined).');
+        scales(1) = [];
+    end
+    if isempty(scales)
+        error('compute_CMFE:NoScales', ['No scale left: scale 1 was the only scale ' ...
+            'requested, and spread coarse-graining (SD or variance) starts at scale 2.']);
+    end
+    tooCoarse = scales > maxS;
+    if any(tooCoarse)
+        warning('compute_CMFE:ReducingScales', ...
+            'Dropping scales %s to keep >=%d coarse bins at every scale.', ...
+            mat2str(scales(tooCoarse)), minBinsHard);
+        scales = scales(~tooCoarse);
+    end
+    if isempty(scales)
+        error('compute_CMFE:NoScales', ...
+            'No scale left to compute (%d samples, >=%d coarse bins needed). Provide longer data or finer scales.', ...
+            nSamp, minBinsHard);
+    end
 end
 
-Xz = zscore_channels_local(X);
+% CMFE averages the FuzzEn of the s offset series, so every one of them must
+% reach StableMinBins; the last offset has the shortest series. A series of
+% n points counts n - m*(tau-1): its m+1 templates (n - m*tau) plus m.
+minPts     = minBinsStable + m*(tau-1);
+shortScale = floor((nSamp - scales + 1) ./ scales) < minPts;
+if all(shortScale)
+    warning('compute_CMFE:AllScalesShort', ...
+        'No entropy value: %d samples, while scale %d needs at least %d (StableMinBins %d, m %g, tau %g).', ...
+        nSamp, scales(1), scales(1) * (ceil(minPts) + 1) - 1, minBinsStable, m, tau);
+elseif any(shortScale)
+    warning('compute_CMFE:ShortSeries', ...
+        'Entropy set to NaN at scales %s: an offset series has fewer than %d points, n - m*(tau-1) (StableMinBins).', ...
+        mat2str(scales(shortScale)), minBinsStable);
+end
+
+[Xz, badCh] = prep_channels(X);   % fills missing samples, z-scores
 CMFE = nan(nch, numel(scales));
 
 if showProg
-    state = ternary(parallelMode && ~isempty(ver('parallel')), 'on', 'off');
-    fprintf('CMFE: %d ch | m=%g, tau=%g, r=%g, n=%g | coarse=%s | mode=%s | zNorm=%d | scales=%d:%d | parallel=%s\n', ...
-        nch, m, tau, r, n_exp, upperLabel(coarseType), upper(modeType), zNorm, scales(1), scales(end), state);
+    state = ternary(parallelMode && has_parallel(), 'on', 'off');
+    scaleStr = ternary(all(diff(scales) == 1), sprintf('%d:%d', scales(1), scales(end)), mat2str(scales));
+    fprintf('CMFE: %d ch | m=%g, tau=%g, r=%g, n=%g | coarse=%s | mode=%s | zNorm=%d | scales=%s | parallel=%s\n', ...
+        nch, m, tau, r, n_exp, coarse_label(coarseType), upper(modeType), zNorm, scaleStr, state);
 end
 
 useWB = ~parallelMode && usejava('desktop') && showProg;
@@ -129,7 +188,7 @@ if useWB
     try, hWB = waitbar(0, 'Computing CMFE...', 'Name', 'compute_CMFE'); catch, hWB = []; end
 end
 
-useDQ = parallelMode && ~isempty(ver('parallel')) && showProg;
+useDQ = parallelMode && has_parallel() && showProg;
 if useDQ
     dq = parallel.pool.DataQueue;
     nDone = 0;
@@ -138,14 +197,15 @@ else
     dq = [];   % placeholder: referenced in parfor but only sent to when useDQ
 end
 
-if parallelMode && ~isempty(ver('parallel'))
+if parallelMode && has_parallel()
     parfor ch = 1:nch
         sig = Xz(ch,:);
         v = nan(1, numel(scales));
 
         for ii = 1:numel(scales)
+            if shortScale(ii), continue, end   % below StableMinBins: stays NaN
             s   = scales(ii);
-            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m);
+            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp);
 
             fe_vals = nan(1, s);
             for off = 1:s
@@ -175,8 +235,9 @@ else
         v = nan(1, numel(scales));
 
         for ii = 1:numel(scales)
+            if shortScale(ii), continue, end   % below StableMinBins: stays NaN
             s   = scales(ii);
-            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m);
+            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp);
 
             fe_vals = nan(1, s);
             for off = 1:s
@@ -204,6 +265,7 @@ else
     end
     if ~isempty(hWB) && isvalid(hWB), try, close(hWB); catch, end, end
 end
+CMFE(badCh,:) = NaN;   % no usable data (all missing or flat)
 
     function notifyProgress(~)
         nDone = nDone + 1;
@@ -215,21 +277,6 @@ end
 end
 
 %% Local helpers
-
-function Xz = zscore_channels_local(X)
-Xz = X;
-for c = 1:size(X,1)
-    x = X(c,:);
-    mu = mean(x, 'omitnan');
-    sd = std(x, 0, 'omitnan');
-    if ~isfinite(sd) || sd == 0
-        Xz(c,:) = 0;
-    else
-        Xz(c,:) = (x - mu) ./ sd;
-    end
-end
-end
-
 
 function out = ternary(cond, a, b)
 if cond, out = a; else, out = b; end
