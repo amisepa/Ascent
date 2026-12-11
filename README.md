@@ -58,7 +58,7 @@ For the aperiodic measure, this window sets the power spectrum estimation and th
 
 5. The outputs are plotted and stored in `EEG.ascent.<measure>` (e.g., `EEG.ascent.RCMFE.data`, channels x scales). The dataset with its outputs is added to EEGLAB, and the command is saved in the EEGLAB history (type `eegh`), so that the same analysis can be run from a script. If the data are identical to those in the dataset's .set file, the outputs are also saved in that file (except for the sample dataset, which stays as shipped).
 
-For the multiscale measures, the figure shows the entropy of each channel at each scale with the high-entropy cluster outlined, the scalp topography of this cluster, and its mean entropy across scales. Below, RCMFE computed on the sample dataset:
+For the multiscale measures, the figure shows the entropy of each channel at each scale with the high-entropy cluster marked in the margins, the scalp topography of this cluster, and its mean entropy across scales. Below, RCMFE computed on the sample dataset:
 
 <img alt="RCMFE on the sample dataset" src="img/example_rcmfe.png" width="70%" />
 
@@ -118,7 +118,7 @@ EEG.ascent.RCMFE.data                                % channels x scales
 EEG.ascent.RCMFE.scales
 ```
 
-The figure shows the entropy of each channel at each scale, with the high-entropy cluster outlined in orange (channels whose entropy exceeds the 75th percentile over the cluster's scales), its scalp topography, and its mean entropy across scales. Top: mean coarse-graining. Bottom: standard deviation coarse-graining.
+The figure shows the entropy of each channel at each scale, its scalp topography over the cluster's scales, and the cluster's mean entropy across scales. The cluster (the scales whose mean over channels is in the top quarter, and the channels whose entropy over those scales exceeds the 75th percentile) is marked in the margins only, so that the heatmap shows the data unchanged: a bar above it spans the cluster's scales, and a tick beside each row marks its channels. Top: mean coarse-graining. Bottom: standard deviation coarse-graining.
 
 <img alt="RCMFE on channels" src="img/fig2_rcmfe_channels.png" width="70%" />
 
@@ -147,6 +147,12 @@ These are computed jointly over the selected channels and can be very long with 
 EEG = ascent_compute(EEG, 'measure', 'mvFuzzEn', 'chanlist', {'Fz' 'Cz' 'Pz' 'Oz'});
 EEG = ascent_compute(EEG, 'measure', 'RCmvMFE',  'chanlist', {'Fz' 'Cz' 'Pz' 'Oz'}, 'coarsing', 'std', 'num_scales', 10);
 ```
+
+### Sampling rate and data length
+
+Entropy and fractal values depend on the sampling rate, because tau, Higuchi's intervals and the multiscale scales are counted in samples. On simulated EEG, the same settings at 512 or 1024 Hz moved the entropy and fractal measures by a median 1 to 5 between-subject SDs from their value at 256 Hz; the aperiodic fit was not affected. Compare data recorded at one rate. To pool datasets recorded at different rates, low-pass all of them below the anti-alias corner of the lowest rate and resample them to one rate (`pop_resample`): on band-limited data this gave the same values as data recorded at that rate. `'timebase', 256` counts lags, intervals and scales as at 256 Hz instead, and `'timescales'` gives the multiscale scales in seconds (e.g., `(2:30)/256`; multiscale measures only). They came close to the 256-Hz values at 512 and 1024 Hz for MFE, CMFE, RCMFE with mean coarse-graining, RCmvMFE, mvFuzzEn (`'timebase'`) and HigFracDim (`'timebase'`), and at 512 Hz only for mMSE. They were approximate at 250, 500 and 1000 Hz, and no substitute for resampling with MSE, RCMFE with SD coarse-graining, ExSEnt or FracDim; SampEn and FuzzEn were not assessed with them. ASCENT warns once per rate and session when the data are not at 256 Hz, except in the cases where these options came close.
+
+Short data give unreliable values. On 40 eyes-closed recordings, the lower bound of the 95% CI of split-half reliability (ICC) reached .75 with 20 s of data for SampEn, FuzzEn, HigFracDim, mvFuzzEn, the aperiodic fit and scale 2 of the multiscale measures, while ExSEnt (HA and HDA) stayed below .7 at every length. MSE needed 30 s at scale 5, the coarse scales of MFE, CMFE and RCMFE reached an ICC of about .8 (lower bound about .7) at 30 s, and mMSE stayed below .5 from scale 10 at 30 s. On simulated EEG, MSE and mMSE needed about 900 to 1500 samples per coarse-grained series (Grandy et al., 2016, advise 900 for m = 2), while the fuzzy measures needed far fewer. Box-counting FD was unreliable at every length and changes with the length itself, so compare it only between signals of equal length. ASCENT warns below 20 s, for MSE from scale 5 below 30 s, and for MSE and mMSE from the first scale whose coarse-grained series has fewer than 30^m samples. Use the same length in every condition.
 
 ## Please cite
 
@@ -192,6 +198,7 @@ Power spectral density, raw (first) and after removing the aperiodic component (
 - Donoghue, T., Haller, M., Peterson, E. J., et al. (2020). Parameterizing neural power spectra into periodic and aperiodic components. *Nature Neuroscience*, 23, 1655-1665.
 - Esteller, R., Vachtsevanos, G., Echauz, J., & Litt, B. (2001). A comparison of waveform fractal dimension algorithms. *IEEE Transactions on Circuits and Systems I*, 48, 177-183.
 - Flood, M. W., & Grimm, B. (2021). EntropyHub: An open-source toolkit for entropic time series analysis. *PLoS ONE*, 16, e0259448.
+- Grandy, T. H., Garrett, D. D., Schmiedek, F., & Werkle-Bergner, M. (2016). On the estimation of brain signal entropy from sparse neuroimaging data. *Scientific Reports*, 6, 23073.
 - Higuchi, T. (1988). Approach to an irregular time series on the basis of the fractal theory. *Physica D*, 31, 277-283.
 - Kamali, S., Baroni, F., & Varona, P. (2026). ExSEnt: Extrema-segmented entropy analysis of time series. *Nonlinear Dynamics*, 114, 980.
 - Kloosterman, N. A., Kosciessa, J. Q., Lindenberger, U., Fahrenfort, J. J., & Garrett, D. D. (2020). Boosts in brain signal variability track liberal shifts in decision bias. *eLife*, 9, e54201.

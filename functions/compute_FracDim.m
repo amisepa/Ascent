@@ -102,7 +102,7 @@ if opts.Progress
 end
 
 % ---------- Iterate channels ----------
-if opts.Parallel && ~isempty(ver('parallel'))
+if opts.Parallel && has_parallel()
     % Collectors for parfor
     r_all     = cell(nchan,1);
     n_all     = cell(nchan,1);

@@ -30,8 +30,10 @@ if isfield(opt,'scaleFreq') && isstruct(opt.scaleFreq) && ~isempty(opt.scaleFreq
         && size(opt.scaleFreq.hz,1) == size(entropyData,2)
     sfq = opt.scaleFreq;
 end
-xlab = ifelse(isempty(sfq), 'Scale', ifelse(isempty(sfq) || ~sfq.approx, ...
-    'Scale (frequencies kept, Hz)', 'Scale (approx. upper frequency, Hz)'));
+scUnit = ''; if isfield(opt,'scaleUnit'), scUnit = opt.scaleUnit; end   % 'ms': time scales
+xbase = ifelse(strcmp(scUnit, 'ms'), 'Time scale, ms', 'Scale');
+xlab = ifelse(isempty(sfq), xbase, ifelse(isempty(sfq) || ~sfq.approx, ...
+    [xbase ' (frequencies kept, Hz)'], [xbase ' (approx. upper frequency, Hz)']));
 
 isTimeResolved = ndims(entropyData)==3;
 if isTimeResolved
@@ -108,31 +110,24 @@ if multiscale && multiChan
     ax_heat.TickLabelInterpreter='none';
     colormap(ax_heat,'parula');
     ch=colorbar(ax_heat); ch.Label.String='Entropy';
-    xlabel(ax_heat,ifelse(isempty(sfq),'Scales',xlab));
+    xlabel(ax_heat,ifelse(isempty(sfq),ifelse(strcmp(scUnit,'ms'),'Time scale, ms','Scales'),xlab));
     ylabel(ax_heat,ifelse(isICA,'ICs','EEG channels'));
     title(ax_heat,entropyType,'Interpreter','none');
     set(ax_heat,'FontSize',fs,'FontWeight','bold'); ch.FontSize=fs;
     set_heat_ticks(ax_heat, scales, nChan, isICA, chanlocs, fs, sfq);
+    if ~compact   % subplot slots do not make room for long rotated tick labels
+        drawnow;
+        set(ax_heat, 'Units', 'normalized');
+        ps = ax_heat.Position; ti = ax_heat.TightInset; need = ti(2) + 0.01;
+        if ps(2) < need, ax_heat.Position = [ps(1) need ps(3) ps(4) - (need - ps(2))]; end
+    end
 
-    % Overlay cluster boundaries using the shared cluster colours. The outline
-    % follows the mask exactly: the member signals over the cluster's scales.
-    % Rows are signals in list order, so members need not be adjacent and one
-    % cluster can be several boxes; the old smoothing (sigma 1.5 cells, level
-    % 0.35) dropped isolated rows and drew a far smaller cluster than reported.
-    % The mask is upsampled f times and smoothed by a quarter cell, which only
-    % rounds the corners.
+    % Mark each cluster in the margins, never on the heatmap itself: a bar
+    % above it over the cluster's scales, and a tick beside each member signal
+    % (one lane per cluster). Rows are signals in list order, so a cluster's
+    % members (a scalp region, see its topography) are rarely adjacent rows.
     if usedCluster
-        f  = 8;
-        g  = exp(-((-f:f).^2) / (2*(f/4)^2));  g = g / sum(g);
-        xs = ((1:(nScales+2)*f) - 0.5)/f - 0.5;   % cell centres at 1..n after a
-        ys = ((1:(nChan+2)*f)   - 0.5)/f - 0.5;   % one-cell zero border
-        hold(ax_heat,'on');
-        for k = 1:nShow
-            U = kron(padarray0(double(clusterMasks(:,:,k))), ones(f));
-            contour(ax_heat, xs, ys, conv2(g, g, U, 'same'), [0.5 0.5], ...
-                    'Color', clrCluster{k}, 'LineWidth', 1.2*lw);
-        end
-        hold(ax_heat,'off');
+        mark_clusters(hFig2, ax_heat, ch, clusterMasks(:,:,1:nShow), clrCluster, entropyType, fs, lw);
     end
 
     % Shade scale extent on curves only when clusters differ meaningfully in
@@ -155,6 +150,7 @@ if multiscale && multiChan
     curveSlots = [4  8  12];
     unit = ifelse(isICA, 'ICs', 'ch');
     ic_idx_1 = [];   % cluster 1 members, for the ICLabel count
+    curveAx = gobjects(0);
 
     for k = 1:ifelse(compact, 1, 3)
         if compact && ~isICA
@@ -187,7 +183,7 @@ if multiscale && multiChan
         if ~isempty(sfq)
             scLabs = scale_freq_labels(scales, sfq);
         else
-            scLabs = arrayfun(@(v) sprintf('%g', v), scNum, 'UniformOutput', false);
+            scLabs = arrayfun(@(v) strtrim(sprintf('%g %s', v, scUnit)), scNum, 'UniformOutput', false);
         end
         scLabel_k = scLabs{ps_k};
         if isICA, sigName = sprintf('IC%d', pc_k); else, sigName = chanlocs(pc_k).labels; end
@@ -195,7 +191,7 @@ if multiscale && multiChan
         if isempty(sc_idx_k)
             scRange = scLabel_k;
         else
-            scRange = sprintf('%g-%g', scNum(sc_idx_k(1)), scNum(sc_idx_k(end)));
+            scRange = strtrim(sprintf('%g-%g %s', scNum(sc_idx_k(1)), scNum(sc_idx_k(end)), scUnit));
         end
         if k == 1, ic_idx_1 = find(chanMask_k); end
 
@@ -275,6 +271,9 @@ if multiscale && multiChan
         if doShading && isnumeric(scales) && any(scaleMask_k)
             x_lo = xvals(find(scaleMask_k,1,'first'));
             x_hi = xvals(find(scaleMask_k,1,'last'));
+            if x_lo == x_hi && numel(xvals) > 1   % one scale: a band one scale step wide
+                h = min(diff(xvals(:)')) / 2; x_lo = x_lo - h; x_hi = x_hi + h;
+            end
             finC = curve_k(isfinite(curve_k));
             if ~isempty(finC)
                 yl_pre = [min(finC)*0.95 max(finC)*1.05];
@@ -285,6 +284,7 @@ if multiscale && multiChan
             end
         end
         plot(ax_curve, xvals, curve_k, 'LineWidth', 2*lw, 'Color', clrCluster{k});
+        curveAx(end+1) = ax_curve; %#ok<AGROW>
         xlim(ax_curve,[xvals(1) xvals(end)]);
         xlabel(ax_curve,xlab); ylabel(ax_curve,'Entropy');
         set_freq_ticks(ax_curve, xvals, scales, sfq, fs);
@@ -296,10 +296,18 @@ if multiscale && multiChan
         'TitleFontSizeMultiplier',1,'LabelFontSizeMultiplier',1);
     set(findall(hFig2,'type','colorbar'),'FontSize',fs);
     ch.Label.FontSize = fs; ch.Label.FontWeight = 'bold';
+    if ~compact && ~isempty(curveAx)   % keep the bottom curve's labels in the figure
+        drawnow;
+        set(curveAx, 'Units', 'normalized');
+        for a = curveAx
+            ps = a.Position; need = a.TightInset(2) + 0.01;
+            if ps(2) < need, a.Position = [ps(1) need ps(3) ps(4) - (need - ps(2))]; end
+        end
+    end
 
     % Dipole sources + entropy by region (ICA + dipfit only)
     if isICA && ~isempty(dipfit)
-        ascent_plot_dipoles(entropyData, icinfo, dipfit, entropyType, fs, xvals);
+        ascent_plot_dipoles(entropyData, icinfo, dipfit, entropyType, fs, xvals, [], xbase);
     end
 
 elseif ~multiscale && multiChan
@@ -393,7 +401,9 @@ function [clusterMasks, nClusters, centroids, usedCluster] = ...
 %   1. Compute per-scale mean entropy across channels -> [1 x nScale] summary.
 %   2. Threshold the summary at thresh_pct of all finite data values.
 %   3. Find contiguous hot scale-ranges by 1-D connected components
-%      (no channel dimension involved => no ordering bias).
+%      (no channel dimension involved => no ordering bias), and merge two
+%      ranges separated by a short dip (up to max(2, 10% of the scales))
+%      that stays above the median scale.
 %   4. For each scale-range: include channels whose mean entropy in that
 %      range exceeds the threshold, evaluated independently per channel.
 %   5. Sort resulting blobs by summed entropy mass; return top maxClusters.
@@ -404,7 +414,7 @@ function [clusterMasks, nClusters, centroids, usedCluster] = ...
 % Outputs
 %   clusterMasks  [nChan x nScale x nFound] logical
 %   nClusters     number of blobs returned (always >= 1)
-%   centroids     [nClusters x 2]  [weighted_channel, weighted_scale]
+%   centroids     [nClusters x 2]  [peak signal, peak scale], both inside the cluster
 %   usedCluster   true when at least one real cluster was found
 
 if nargin < 3, maxClusters = 3; end
@@ -441,6 +451,20 @@ if ~any(hot_scales), return; end
 changes = diff([0 hot_scales 0]);
 starts  = find(changes ==  1);
 ends    = find(changes == -1) - 1;   % inclusive end
+% Merge runs split by a short dip that stays above the median scale: on a
+% plateau the percentile cut falls within noise (e.g. mMSE of the sample at
+% scales 17-30 spans .02, and scales 17, 18 and 20 passed while 19 did not)
+maxGap = max(2, round(0.1 * nScale));
+medSc  = median(scale_mean(isfinite(scale_mean)));
+r = 1;
+while r < numel(starts)
+    gap = ends(r)+1 : starts(r+1)-1;
+    if numel(gap) <= maxGap && all(scale_mean(gap) >= medSc)
+        ends(r) = ends(r+1); starts(r+1) = []; ends(r+1) = [];
+    else
+        r = r + 1;
+    end
+end
 nRuns   = numel(starts);
 if nRuns == 0, return; end
 
@@ -482,25 +506,52 @@ for k = 1:nFound
     mk = blobMasks{order(k)};
     clusterMasks(:,:,k) = mk;
 
-    % Centroid channel = IC/channel with highest mean entropy over the
-    % cluster's scale extent (peak, not weighted mean).
-    % Centroid scale   = scale with highest mean entropy across cluster channels.
-    chan_in  = any(mk, 2);          % [nChan x 1]
-    scale_in = any(mk, 1);          % [1 x nScale]
-    chan_mean_k  = mean(data(:, scale_in), 2, 'omitnan');   % mean over cluster scales
-    scale_mean_k = mean(data(chan_in, :),  1, 'omitnan');   % mean over cluster chans
-    [~, pc] = max(chan_mean_k);
-    [~, ps] = max(scale_mean_k);
-
-    centroids(k,:) = [max(1,min(nChan,pc)), max(1,min(nScale,ps))];
+    % Peak signal = member with the highest mean over the cluster's scales;
+    % peak scale = cluster scale with the highest mean over its members (both
+    % inside the cluster: the peak of all scales could lie outside it)
+    chan_in  = find(any(mk, 2));
+    scale_in = find(any(mk, 1));
+    [~, pc] = max(mean(data(chan_in, scale_in), 2, 'omitnan'));
+    [~, ps] = max(mean(data(chan_in, scale_in), 1, 'omitnan'));
+    centroids(k,:) = [chan_in(pc), scale_in(ps)];
 end
 nClusters = nFound;
 end
 
 
-%% Zero border of one cell around a matrix (padarray needs a toolbox)
-function B = padarray0(A)
-B = zeros(size(A) + 2);  B(2:end-1, 2:end-1) = A;
+%% Cluster marks in the heatmap's margins
+function mark_clusters(hFig, ax, cb, masks, clr, ttl, fs, lw)
+% A bar above the heatmap over each cluster's scales, and a tick beside each
+% member row, one lane per cluster; the heatmap and its colorbar keep their
+% data and are only moved to make room. The title goes above the bars.
+nK = size(masks, 3);
+drawnow;
+set([ax cb], 'Units', 'normalized');
+fp  = getpixelposition(hFig);
+lnW = 7 * lw / fp(3); lnH = 7 * lw / fp(4);   % one lane, figure units
+gW  = 3 / fp(3);      gH  = 3 / fp(4);         % gaps
+hp  = ax.Position; cp = cb.Position;
+side = nK * lnW + gW; top = nK * lnH + gH;
+ax.Position = [hp(1), hp(2), hp(3) - side, hp(4) - top];
+cb.Position = [cp(1), cp(2), cp(3), cp(4) - top];   % stays where it was, as tall as the heatmap
+hp = ax.Position;
+axT = axes(hFig, 'Position', [hp(1), hp(2) + hp(4) + gH, hp(3), nK * lnH], ...
+    'XLim', ax.XLim, 'YLim', [0 nK], 'YDir', 'reverse', 'Visible', 'off', 'HitTest', 'off');
+axS = axes(hFig, 'Position', [hp(1) + hp(3) + gW, hp(2), nK * lnW, hp(4)], ...
+    'XLim', [0 nK], 'YLim', ax.YLim, 'YDir', ax.YDir, 'Visible', 'off', 'HitTest', 'off');
+for k = 1:nK
+    cc = find(any(masks(:,:,k), 1));
+    patch(axT, [cc(1) cc(end)+1 cc(end)+1 cc(1)] - 0.5, [k-0.85 k-0.85 k-0.15 k-0.15], ...
+        clr{k}, 'EdgeColor', 'none');
+    rr = find(any(masks(:,:,k), 2))';
+    X = repmat([k-0.85; k-0.15; k-0.15; k-0.85], 1, numel(rr));
+    Y = [rr - 0.4; rr - 0.4; rr + 0.4; rr + 0.4];
+    patch(axS, X, Y, clr{k}, 'EdgeColor', 'none');
+end
+title(ax, '');
+tl = title(axT, ttl, 'Interpreter', 'none', 'FontSize', fs, 'FontWeight', 'bold');
+tl.Visible = 'on';
+set(hFig, 'CurrentAxes', ax);
 end
 
 
@@ -548,8 +599,14 @@ function set_freq_ticks(ax, xpos, scales, sfq, fs)
 if isempty(sfq), return, end
 lab = scale_freq_labels(scales, sfq);
 pp  = getpixelposition(ax);
-nT  = max(3, min(numel(lab), floor(pp(3)/(1.8*fs*96/72))));   % rotated labels
-xt  = unique(round(linspace(1, numel(lab), nT)));
+% Every step-th scale, so that labels are evenly spaced; 45-degree labels need
+% about 1.4 font heights each, plus a gap
+nT  = max(3, floor(pp(3)/(2.2*fs*96/72)));
+n   = numel(lab);
+for step = [1 2 3 4 5 10 15 20 25 50 100]
+    xt = 1:step:n;
+    if numel(xt) <= nT, break; end
+end
 set(ax, 'XTick', xpos(xt), 'XTickLabel', lab(xt), 'XTickLabelRotation', 45, ...
     'TickLabelInterpreter', 'none');
 end

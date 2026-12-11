@@ -1,5 +1,54 @@
 # ASCENT: TODO
 
+## Status 2026-12-09 (branch v2.3, not released)
+- DONE: cluster display. The heatmap is no longer drawn over: each cluster is marked in the
+  margins (a bar above the heatmap over its scales, a tick beside each member row, one lane per
+  cluster, in the cluster's colour). Detection keeps the 2.2 rule (top quarter of scale means,
+  then channels above the 75th percentile over those scales) and merges two scale runs split by
+  a short dip that stays above the median scale (the sample mMSE plateau at scales 17-30 spans
+  .02 and was cut into three runs). Tried and dropped: cells above the 75th percentile joined
+  over scalp neighbours (one cluster covering most of the map at .75, scattered strips at
+  .85-.95 on the sample outputs). Peak signal and scale in the titles now lie inside the cluster.
+- DONE: rate warning silenced by 'timebase'/'timescales' only where they came close in the study
+  (MFE, CMFE, RCMFE mean, RCmvMFE, mvFuzzEn, HigFracDim at 2 or 4 times the timebase rate;
+  mMSE at 2 times); shown again after a call with the warning turned off; the length warning
+  names only computed scales, covers the aperiodic fit, and adds MSE scale 5 below 30 s.
+  Scale 1 alone with SD/variance coarse-graining gives a clear error. mvFuzzEn takes per-channel
+  m and tau again. ms scale labels keep 3 significant digits (high rates gave '0 ms'). Dipole
+  curves say ms when the scales are in time. Group script: band-pass mMSE table named by
+  mcc_type, outputs_tag 'v23'. Bottom curve labels stay inside the figure.
+- RELEASE NOTE: with SD/variance coarse-graining, MSE and MFE with IncludeScale1 return one
+  column fewer than 2.2 (the spread of one sample is undefined, so scale 1 is dropped). With 'timebase'
+  on data below the timebase rate, mMSE can include scale 1.
+- DONE 2026-12-10: README images example_rcmfe, fig2_rcmfe_channels, fig3_rcmfe_ics_dipoles
+  redrawn with the margin marks (cached RCMFE arrays, threshold .75, font 13, 300 dpi); same
+  clusters as before (63 ch scales 4-15; 33 ch scales 19-30; 30 ICs scales 5-11). The paper's
+  Figs 2-3 keep the outlines.
+
+## Status 2026-12-08 (branch v2.3, not released)
+- DONE: timescales work ported from v2.2 (aa9b0f6) onto branch v2.3: 'timescales', 'timebase', 'kmax', one
+  minimum-length rule (StableMinBins) in every multiscale measure, the rate and length study
+  (assess_rate_and_length.m, simulate_eeg.m) and their tests.
+- DONE: rate default decided as a warning, not internal resampling (ascent:samplingRate, once
+  per rate and session, off with 'timebase' or 'timescales'); length warnings below 20 s and,
+  for MSE and mMSE, from the first scale with fewer than 30^m samples per coarse-grained series
+  (ascent:shortData). README section 'Sampling rate and data length'; FracDim equal-length note.
+- DONE: without the Parallel Computing Toolbox every measure runs serially, gives the same
+  outputs and opens no pool (tests/test_no_parallel_toolbox.m hides the license). One cached
+  check (functions/has_parallel.m: installed and licensed) in place of ver('parallel').
+- DONE: narrowband mMSE ticks evenly stepped (no more adjacent labels at 1000 px). Checked
+  headless: plots with 'timescales' and 'timebase' (ms axes; peak titles now say ms; the
+  heatmap moves up when long rotated labels would leave the figure).
+- CHECKED 2026-12-08: tests 152/152; every tutorial call with figures, 26/26 steps, 33 figures.
+- DONE: RCmvMFE's pdistMaxGB is shared by the workers that run at once.
+- DONE: ascent_group_analysis.m: NaN check on every measure and scale (error lists measure and
+  files; the cached outputs have none), MSE guard, output names from mcc_type, one permutation
+  for the correlation t-values, 'Processing', single-scale tables in pull_clusters_by_sign.
+- NEXT: release 2.3 (zip, GitHub release, EEGLAB extension manager), then the announcement.
+- Not in 2.3: the other entropy measures still allow 2 GB of pdist per worker (peak memory
+  with 8 workers on long recordings not measured); the non-stationary surrogates; the
+  real-data rate study (LEMON).
+
 ## Status 2026-12-01
 - DONE: paper published. Cannard & Delorme (2026), Entropy 28(12), 1301, online 2026-11-24,
   https://doi.org/10.3390/e28121301. Proof returned 2026-11-23 (manuscript/SUBMIT_proof). README,
@@ -391,7 +440,7 @@ Review of v15 done; v16 is one build away.
 - OPEN: ascent_compute passes no tau to compute_SampEn (tau always 1);
   'slidPeakWidthLimits' name-value never matches (lowercased key);
   sd/var coarse-graining drops scale 2 twice in ascent_compute:503-506 plots.
-- OPEN: cluster overlay default (item 1).
+- DONE 2026-12-09: cluster overlay default (item 1), see the 2026-12-09 status.
 
 # Older notes (Sept 2026 revision session)
 

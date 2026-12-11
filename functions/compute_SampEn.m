@@ -85,7 +85,7 @@ counts = zeros(nchan, 4);
 
 % ---------------- Progress header ----------------
 if showProgress
-    if parallelMode && ~isempty(ver('parallel'))
+    if parallelMode && has_parallel()
         fprintf('SampEn: %d channel(s) | m=%g, tau=%g, r=%g | parallel=on\n', ...
             nchan, m, tau, r);
     else
@@ -104,7 +104,7 @@ if useWB
     end
 end
 
-useDQ = parallelMode && ~isempty(ver('parallel')) && showProgress;
+useDQ = parallelMode && has_parallel() && showProgress;
 if useDQ
     dq = parallel.pool.DataQueue;
     nDone = 0;
@@ -114,7 +114,7 @@ else
 end
 
 % ---------------- Compute per channel ----------------
-if parallelMode && ~isempty(ver('parallel'))
+if parallelMode && has_parallel()
     parfor iChan = 1:nchan
         [SampEn(iChan), counts(iChan,:)] = sampen_exact(data_z(iChan,:), m, r, tau);
         if useDQ

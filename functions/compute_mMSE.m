@@ -4,8 +4,9 @@ function [mse, scales, info] = compute_mMSE(data, varargin)
 %               statistical coarse-graining (Costa 2002), time-resolved
 %               output, and multiple coarse-graining statistics.
 %
-% Scale 1 is excluded: it is equivalent to uniscale SampEn and can be
-% computed directly via compute_SampEn. Scales run from 2 to num_scales.
+% Scale 1 is excluded by default: it is equivalent to uniscale SampEn and
+% can be computed directly via compute_SampEn. Scales run from 2 to
+% num_scales, unless 'scales' lists them (see below).
 %
 % Scale-wise r (Kosciessa et al. 2020): data are
 % z-normalized once at the start, then each scale's signal (filtered or
@@ -54,8 +55,27 @@ function [mse, scales, info] = compute_mMSE(data, varargin)
 %             pairs of each dimension, as in compute_SampEn.
 %   'average' SampEn of each starting point, then averaged (composite MSE).
 %
-% The output info struct holds filter_mode, FilterType, StartPoints, Fs and
-% bands ([S-1 x 2] Hz; [0 f_Nyq/s] for low-pass, NaN for 'none') so that
+% StableMinBins (default 100): an entropy, of the whole recording or of a
+%   time window, is reported only when the series it is estimated from has
+%   enough points; below it the value is NaN, with a warning. A series of n
+%   points counts n - m*(tau-1) (its m+1 templates plus m: n when tau = 1).
+%   'pooled' adds the counts of the s starting points (their match counts
+%   are summed before the log); 'average' and 'none' need it per series.
+%   The default 100 is 10^m for m = 2: raise it to 10^m with a larger m.
+%
+% scales: explicit scale factors, e.g. round(t*fs) for time scales t in
+%   seconds (default [] = 2:num_scales). Positive integers, used sorted and
+%   without repeats; num_scales is then ignored. Scale 1 follows the same
+%   rules as the other scales: 'lowpass' keeps the whole spectrum (about
+%   plain SampEn: the filter at f_Nyq is not exactly flat), 'narrowband'
+%   keeps [f_Nyq/2, f_Nyq], 'none' keeps the series
+%   itself. It is dropped with a warning for SD or variance coarse-graining
+%   (the spread of one sample is 0). Scales with fewer than max(4, m+1)
+%   coarse bins are dropped with a warning.
+%
+% The output info struct holds filter_mode, FilterType, StartPoints, Fs,
+% scales (the scale factors used, one per column of mse) and bands
+% ([nScales x 2] Hz; [0 f_Nyq/s] for low-pass, NaN for 'none') so that
 % plots can label each scale with the frequencies it keeps.
 %
 % References:
@@ -79,12 +99,14 @@ p = inputParser;
 p.addParameter('Fs',               [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) && x>0));
 p.addParameter('m',                2,  @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('tau',              1,  @(x) isnumeric(x) && isscalar(x) && x>=1);
-p.addParameter('r',               .15, @(x) isnumeric(x) && isscalar(x) && x>0 && x<1);
+p.addParameter('r',               .15, @(x) isnumeric(x) && isscalar(x) && x>0 && x<2);
 p.addParameter('num_scales',      30,  @(x) isnumeric(x) && isscalar(x) && x>=1);
+p.addParameter('scales',          [],  @(x) isempty(x) || (isnumeric(x) && isreal(x) && isvector(x) && all(isfinite(x)) && all(x>=1) && all(x==round(x))));
 p.addParameter('coarsing',      'mean', @(s) any(strcmpi(s,{'median','mean','std','sd','standard deviation','var','variance'})));
 p.addParameter('filter_mode', 'lowpass', @(s) any(strcmpi(s,{'lowpass','narrowband','bandpass','none'})));
 p.addParameter('FilterType',     'fir', @(s) any(strcmpi(s,{'fir','butter'})));
 p.addParameter('StartPoints', 'pooled', @(s) any(strcmpi(s,{'pooled','average'})));
+p.addParameter('StableMinBins',  100, @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('BlockSize',     2000, @(x) isnumeric(x) && isscalar(x) && x>=100);
 p.addParameter('pdistMaxGB',     2.0, @(x) isnumeric(x) && isscalar(x) && x>0);
 p.addParameter('Parallel',       true, @(x) islogical(x) && isscalar(x));
@@ -111,7 +133,6 @@ end
 
 % Defaults
 o.MinSamplesPerBin = max(4, o.m + 1);
-o.MinWinSamples    = 100;
 o.NBWiden          = 0.05;
 o.ButterOrder      = 6;      % Kosciessa et al. 2020
 o.PadLen           = [];
@@ -156,55 +177,84 @@ if doTime && nTOI > 5000
 end
 
 % -------- Cap number of scales
-% S is the maximum scale value (inclusive). Actual scales run 2:S,
-% giving S-1 values. All arrays are length S-1, indexed by (actualScale-1).
-S    = max(2, floor(o.num_scales));   % enforce minimum of 2 so at least scale 2 exists
+% scaleVals holds the scale factors used: 2:S by default (S is the maximum
+% scale value, inclusive), or the 'scales' list. All arrays have one entry
+% per element of scaleVals, in the same order.
 maxS = floor(nSamp / o.MinSamplesPerBin);
-if S > maxS
-    warning('compute_mMSE: Reducing num_scales from %d to %d (need >=%d coarse bins).', ...
-        S, maxS, o.MinSamplesPerBin);
-    S = maxS;
+if isempty(o.scales)
+    S = max(2, floor(o.num_scales));   % enforce minimum of 2 so at least scale 2 exists
+    if S > maxS
+        warning('compute_mMSE: Reducing num_scales from %d to %d (need >=%d coarse bins).', ...
+            S, maxS, o.MinSamplesPerBin);
+        S = maxS;
+    end
+    if S < 2
+        error('compute_mMSE:NoScales', 'compute_mMSE: not enough samples to compute even scale 2. Provide longer data.');
+    end
+    scaleVals = 2:S;
+else
+    scaleVals = unique(double(o.scales(:))).';
+    if scaleVals(1) == 1 && strcmp(o.filter_mode, 'none') && any(strcmp(ct, {'std','variance'}))
+        warning('compute_mMSE:Scale1Dropped', ...
+            'Dropping scale 1 for %s coarse-graining (the spread of one sample is 0).', ct);
+        scaleVals(1) = [];
+    end
+    if isempty(scaleVals)
+        error('compute_mMSE:NoScales', ['No scale left: scale 1 was the only scale ' ...
+            'requested, and spread coarse-graining (SD or variance) starts at scale 2.']);
+    end
+    tooCoarse = scaleVals > maxS;
+    if any(tooCoarse)
+        warning('compute_mMSE:ReducingScales', 'Dropping scales %s (need >=%d coarse bins).', ...
+            mat2str(scaleVals(tooCoarse)), o.MinSamplesPerBin);
+        scaleVals = scaleVals(~tooCoarse);
+    end
+    if isempty(scaleVals)
+        error('compute_mMSE:NoScales', ...
+            'No scale left to compute (%d samples, need >=%d coarse bins). Provide longer data or finer scales.', ...
+            nSamp, o.MinSamplesPerBin);
+    end
 end
-if S < 2
-    error('compute_mMSE: not enough samples to compute even scale 2. Provide longer data.');
-end
+nSc = numel(scaleVals);
 
-% -------- Frequency range kept at each scale (one entry per actual scale 2:S)
+% -------- Frequency range kept at each scale (one entry per scale in scaleVals)
 nyq    = o.Fs / 2;
-bands  = cell(1, S-1);
-scales = cell(1, S-1);
-for s = 2:S
+bands  = cell(1, nSc);
+scales = cell(1, nSc);
+for k = 1:nSc
+    s = scaleVals(k);
     switch o.filter_mode
         case 'none'
-            bands{s-1}  = [NaN NaN];
-            scales{s-1} = num2str(s);
+            bands{k}  = [NaN NaN];
+            scales{k} = num2str(s);
         case 'lowpass'
-            bands{s-1}  = [0, nyq / s];
-            scales{s-1} = sprintf('[0 %.3f] Hz', nyq / s);
+            bands{k}  = [0, nyq / s];
+            scales{k} = sprintf('[0 %.3f] Hz', nyq / s);
         case 'narrowband'
             lo_eff = max(0,            nyq / (s+1) * (1 - o.NBWiden));
             hi_eff = min(nyq*(1-1e-6), nyq / s     * (1 + o.NBWiden));
             if hi_eff <= lo_eff
-                bands{s-1}  = [NaN NaN];
-                scales{s-1} = 'invalid';
-            else
-                bands{s-1}  = [lo_eff, hi_eff];
-                scales{s-1} = sprintf('[%.3f %.3f] Hz', lo_eff, hi_eff);
+                error('compute_mMSE:EmptyBand', ...
+                    'Empty band-pass band at scale %d ([%.3f %.3f] Hz).', s, lo_eff, hi_eff);
             end
+            bands{k}  = [lo_eff, hi_eff];
+            scales{k} = sprintf('[%.3f %.3f] Hz', lo_eff, hi_eff);
     end
-    if o.Progress && ~strcmp(o.filter_mode,'none') && all(isfinite(bands{s-1}))
-        fprintf('  Scale %2d band: %s\n', s, scales{s-1});
+    if o.Progress && ~strcmp(o.filter_mode,'none') && all(isfinite(bands{k}))
+        fprintf('  Scale %2d band: %s\n', s, scales{k});
     end
 end
 
-% -------- Pre-allocate (S-1 columns, one per actual scale 2:S)
-mse      = nan(nChan, S-1);
-cg_len   = zeros(1, S-1);
+% -------- Pre-allocate (one column per scale in scaleVals)
+mse      = nan(nChan, nSc);
+cg_len   = zeros(1, nSc);
 mse_time = [];
-if doTime, mse_time = nan(nChan, S-1, nTOI); end
+if doTime, mse_time = nan(nChan, nSc, nTOI); end
+shortEpoch = false(1, nSc);   % whole-recording value below StableMinBins
+shortWin   = false(1, nSc);   % time windows below StableMinBins
 
 % -------- Progress setup
-useParScales = o.Parallel && ~isempty(ver('parallel'));
+useParScales = o.Parallel && has_parallel();
 hWB = []; dq = [];
 if o.Progress
     toStr  = tern(o.TimeOnly, ' | TimeOnly=ON', '');
@@ -216,11 +266,12 @@ if o.Progress
         fltStr = sprintf('%s (%s) | StartPoints=%s', o.filter_mode, ...
             tern(strcmp(o.filter_mode,'lowpass'), o.FilterType, 'fir'), o.StartPoints);
     end
-    fprintf('mMSE: %d scales (2:%d) | Filter=%s | Parallel=%s | TimeWin=%s | nTOI=%d%s\n', ...
-        S-1, S, fltStr, parStr, twStr, nTOI, toStr);
+    scStr  = tern(all(diff(scaleVals) == 1), sprintf('%d:%d', scaleVals(1), scaleVals(end)), mat2str(scaleVals));
+    fprintf('mMSE: %d scales (%s) | Filter=%s | Parallel=%s | TimeWin=%s | nTOI=%d%s\n', ...
+        nSc, scStr, fltStr, parStr, twStr, nTOI, toStr);
     if useParScales
         dq = parallel.pool.DataQueue;
-        afterEach(dq, @(si) fprintf('  scale %2d done\n', si+1));
+        afterEach(dq, @(si) fprintf('  scale %2d done\n', scaleVals(si)));
     else
         try
             hWB = waitbar(0, 'Computing mMSE...', 'Name', 'compute_mMSE');
@@ -265,38 +316,76 @@ badChan = any(~isfinite(dat), 2);
 dat(badChan,:) = 0;
 
 % =========================================================================
-%  SCALE LOOP. Loop variable s is the array index (1:S-1); the actual
-%  scale value is s+1.
+%  SCALE LOOP. Loop variable s is the array index (1:nSc); the actual
+%  scale value is scaleVals(s).
 % =========================================================================
 if useParScales
-    parfor s = 1:S-1
-        [mse_s, cg_len_s, mseslice, note] = one_scale(dat, s+1, bands{s}, o, ct, doTime, nTOI, tCenters);
+    parfor s = 1:nSc
+        [mse_s, cg_len_s, mseslice, note, short] = one_scale(dat, scaleVals(s), bands{s}, o, ct, doTime, nTOI, tCenters);
         mse(:,s)  = mse_s;
         cg_len(s) = cg_len_s;
+        shortEpoch(s) = short(1);
+        shortWin(s)   = short(2);
         if doTime && ~isempty(mseslice)
             mse_time(:,s,:) = mseslice;
         end
-        if o.Progress && ~isempty(note), fprintf('  [drop] scale %d: %s\n', s+1, note); end
+        if o.Progress && ~isempty(note), fprintf('  [drop] scale %d: %s\n', scaleVals(s), note); end
         if ~isempty(dq) && o.Progress, send(dq,s); end
     end
 else
-    for s = 1:S-1
+    for s = 1:nSc
         if o.Progress
-            fprintf('  scale %2d/%2d\n', s+1, S);
+            fprintf('  scale %2d/%2d\n', scaleVals(s), scaleVals(end));
             if ~isempty(hWB) && isvalid(hWB)
-                try waitbar(s/(S-1), hWB, sprintf('Computing mMSE... (%d/%d)', s+1, S)); catch, end
+                try waitbar(s/nSc, hWB, sprintf('Computing mMSE... (%d/%d)', scaleVals(s), scaleVals(end))); catch, end
             end
         end
-        [mse(:,s), cg_len(s), mseslice, note] = one_scale(dat, s+1, bands{s}, o, ct, doTime, nTOI, tCenters);
+        [mse(:,s), cg_len(s), mseslice, note, short] = one_scale(dat, scaleVals(s), bands{s}, o, ct, doTime, nTOI, tCenters);
+        shortEpoch(s) = short(1);
+        shortWin(s)   = short(2);
         if doTime && ~isempty(mseslice)
             mse_time(:,s,:) = mseslice;
         end
-        if o.Progress && ~isempty(note), fprintf('  [drop] scale %d: %s\n', s+1, note); end
+        if o.Progress && ~isempty(note), fprintf('  [drop] scale %d: %s\n', scaleVals(s), note); end
     end
 end
 
 if ~isempty(hWB) && isvalid(hWB)
     try close(hWB); catch, end
+end
+
+% One warning for every value left NaN by StableMinBins, and a distinct one
+% when no value is left at all (with the length that would give one at the
+% finest scale)
+pooledStarts = ~strcmp(o.filter_mode,'none') && strcmp(o.StartPoints,'pooled');
+mTau = o.m * (o.tau - 1);
+s1   = scaleVals(1);
+if pooledStarts
+    perSeries = max(ceil(o.StableMinBins / s1 + mTau), o.MinSamplesPerBin);   % points per start
+else
+    perSeries = max(ceil(o.StableMinBins + mTau), o.MinSamplesPerBin);
+end
+if ~o.TimeOnly && all(shortEpoch)
+    warning('compute_mMSE:AllScalesShort', ...
+        'No entropy value: %d samples, while scale %d needs at least %d (StableMinBins %d, m %g, tau %g).', ...
+        nSamp, s1, s1 * perSeries, o.StableMinBins, o.m, o.tau);
+elseif o.TimeOnly && doTime && all(shortWin)
+    warning('compute_mMSE:AllScalesShort', ...
+        ['No time-resolved entropy: %.3g-s windows are too short at every scale; scale %d needs ' ...
+         'windows of at least %.3g s (StableMinBins %d, m %g, tau %g).'], ...
+        o.TimeWin, s1, perSeries * s1 / o.Fs, o.StableMinBins, o.m, o.tau);
+elseif any(shortEpoch) || any(shortWin)
+    where = {};
+    if any(shortEpoch), where{end+1} = sprintf('whole recording at scales %s', mat2str(scaleVals(shortEpoch))); end
+    if any(shortWin),   where{end+1} = sprintf('time windows at scales %s', mat2str(scaleVals(shortWin))); end
+    if pooledStarts
+        howStr = 'pooled over the s starting points';
+    else
+        howStr = 'per series';
+    end
+    warning('compute_mMSE:ShortSeries', ...
+        'Entropy set to NaN where fewer than %d points, n - m*(tau-1) (StableMinBins, %s): %s.', ...
+        o.StableMinBins, howStr, strjoin(where, '; '));
 end
 
 mse(badChan,:) = NaN;
@@ -305,7 +394,7 @@ if doTime
     info.mse_time = mse_time;
     info.time_sec = tCenters;
     if o.PlotTime
-        scIdx = unique(round(linspace(1, S-1, min(6, S-1))));
+        scIdx = unique(round(linspace(1, nSc, min(6, nSc))));
         plot_mMSE_timecourse(mse_time, tCenters, scales, 'ScaleIdx', scIdx);
     end
 end
@@ -316,6 +405,7 @@ info.FilterType  = tern(strcmp(o.filter_mode,'lowpass'), o.FilterType, tern(strc
 info.StartPoints = tern(strcmp(o.filter_mode,'none'), '', o.StartPoints);
 info.coarsing    = tern(strcmp(o.filter_mode,'none'), ct, '');
 info.Fs          = o.Fs;
+info.scales      = scaleVals;
 info.bands       = vertcat(bands{:});
 
 end
@@ -324,21 +414,24 @@ end
 % LOCAL HELPERS
 % =========================================================================
 
-function [mse_s, cg_len_s, mseslice, note] = one_scale(dat, s, band, o, ct, doTime, nTOI, tCenters)
+function [mse_s, cg_len_s, mseslice, note, short] = one_scale(dat, s, band, o, ct, doTime, nTOI, tCenters)
 % Entropy of every channel at one scale s (whole epoch and, if requested,
-% time-resolved). note is non-empty when the scale is skipped.
+% time-resolved). note is non-empty when the scale is skipped. short flags
+% [whole epoch, time windows] left NaN by StableMinBins.
 nChan    = size(dat,1);
 mse_s    = nan(nChan,1);
 cg_len_s = 0;
 mseslice = [];
 note     = '';
+short    = [false false];
 feff     = o.Fs / s;
 
 % ---- Costa coarse-graining, one starting point
-if strcmp(o.filter_mode,'none') || any(isnan(band))
+if strcmp(o.filter_mode,'none')
     [CG, nBins] = coarsegrain_stat(dat, s, ct);
     cg_len_s    = nBins;
-    if nBins >= max([o.MinSamplesPerBin, o.m+1, o.MinWinSamples])
+    % StableMinBins counts n - m*(tau-1) points: the m+1 templates plus m
+    if nBins >= max([o.MinSamplesPerBin, o.m+1, o.StableMinBins + o.m*(o.tau-1)])
         % Scale-wise r: normalize CG to unit variance per channel
         CG_std = std(CG, 0, 2);
         CG_std(CG_std < 1e-10) = 1;
@@ -349,10 +442,11 @@ if strcmp(o.filter_mode,'none') || any(isnan(band))
             end
         end
         if doTime
-            mseslice = time_windows_one_scale(CG, feff, o, nTOI, tCenters);
+            [mseslice, short(2)] = time_windows_one_scale(CG, feff, o, nTOI, tCenters);
         end
     else
-        note = sprintf('nBins=%d (<%d)', nBins, max([o.MinSamplesPerBin, o.m+1, o.MinWinSamples]));
+        note  = sprintf('nBins=%d (<%d)', nBins, max([o.MinSamplesPerBin, o.m+1, o.StableMinBins + o.m*(o.tau-1)]));
+        short = [~o.TimeOnly, doTime];   % windows are shorter still
     end
     return
 end
@@ -362,6 +456,26 @@ if size(dat,2) < 2*(o.m + 2)
     note = sprintf('%d samples are too few to filter', size(dat,2));
     return
 end
+nBins_eff = floor(size(dat,2)/s);   % filtering keeps the length
+cg_len_s  = nBins_eff;
+
+% StableMinBins: 'pooled' sums the counts of the s starting points before
+% the log, so their points count together; 'average' needs it per start.
+% Each start of n points counts n - m*(tau-1): its m+1 templates plus m.
+% Checked before filtering: a scale too short for the whole recording is
+% too short for any time window as well.
+nPtsStart = max(0, nBins_eff - o.m*(o.tau-1));
+if strcmp(o.StartPoints,'pooled')
+    nPts = s * nPtsStart;
+else
+    nPts = nPtsStart;
+end
+if nPts < o.StableMinBins
+    note  = sprintf('%d points (<%d, StableMinBins)', nPts, o.StableMinBins);
+    short = [~o.TimeOnly, doTime];
+    return
+end
+
 if strcmp(o.FilterType,'butter')
     Y = butter_zero_phase(dat, band(2), o.Fs, o.PadLen, o.ButterOrder);
 else
@@ -372,9 +486,6 @@ end
 Y_std = std(Y, 0, 2);
 Y_std(Y_std < 1e-10) = 1;
 Y = Y ./ Y_std;
-
-nBins_eff = floor(size(Y,2)/s);
-cg_len_s  = nBins_eff;
 
 pbw_guard = band(2) - band(1);
 tw_guess  = max(0.15*max(pbw_guard,eps), o.Fs/size(Y,2));
@@ -405,7 +516,7 @@ if ~o.TimeOnly
 end
 
 if doTime
-    mseslice = time_windows_filtskip_one_scale(Y, s, nBins_eff, feff, o, nTOI, tCenters);
+    [mseslice, short(2)] = time_windows_filtskip_one_scale(Y, s, nBins_eff, feff, o, nTOI, tCenters);
 end
 end
 
@@ -459,7 +570,7 @@ if isnumeric(token)
         case 0,    ct = 'mean';
         case 1,    ct = 'std';
         case 2,    ct = 'variance';
-        otherwise, ct = 'mean';
+        otherwise, error('compute_mMSE:UnknownCoarsing', 'Unknown coarse-graining code %g.', token);
     end
 else
     t = regexprep(lower(strtrim(char(token))),'[^a-z]','');
@@ -467,6 +578,7 @@ else
     elseif any(strcmp(t,{'variance','var'})),         			ct = 'variance';
     elseif any(strcmp(t,{'mean','average'})),       			ct = 'mean';
     elseif any(strcmp(t,{'median','med'})),                    	ct = 'median';
+    else,  error('compute_mMSE:UnknownCoarsing', 'Unknown coarse-graining statistic "%s".', char(token));
     end
 end
 end
@@ -483,12 +595,14 @@ nBins = nFull / s;
 Z = reshape(Y(:,1:nFull), nChan, s, nBins);
 CG = nan(nChan, nBins);
 for ch = 1:nChan
-    CG(ch,:) = coarsegrain(reshape(Z(ch,:,:), s, nBins), ct);
+    CG(ch,:) = window_stat(reshape(Z(ch,:,:), s, nBins), ct);
 end
 end
 
-function cg = coarsegrain(Y, ct)
+function cg = window_stat(Y, ct)
 % Coarse-grain down dim 1 (over the s samples of each window) -> 1 x nBins.
+% The data are filled and finite by now, so no 'omitnan' is needed (unlike
+% the shared coarsegrain.m, which this deliberately does not shadow).
 switch lower(strtrim(ct))
     case {'mean'}
         cg = mean(Y, 1);
@@ -499,15 +613,18 @@ switch lower(strtrim(ct))
     case {'var','variance'}
         cg = var(Y, 0, 1);
     otherwise
-        cg = mean(Y, 1);
+        error('compute_mMSE:UnknownCoarsing', 'Unknown coarse-graining statistic "%s".', ct);
 end
 end
 
-function M = time_windows_one_scale(CG, feff, o, nTOI, tCenters)
+function [M, short] = time_windows_one_scale(CG, feff, o, nTOI, tCenters)
+% short is true when the windows are below StableMinBins (all NaN), a
+% window of W points counting W - m*(tau-1)
 nChan = size(CG,1);
 M     = nan(nChan, nTOI);
 W     = max(1, round(o.TimeWin * feff));
-if W < max(o.m+1, o.MinWinSamples), return; end
+short = W < max(o.m+1, o.StableMinBins + o.m*(o.tau-1));
+if short, return; end
 centers_bins = round(tCenters * feff) + 1;
 nBins  = size(CG,2);
 starts = min(centers_bins - floor(W/2), nBins - W + 1);   % rounding can pass the end by one bin
@@ -521,18 +638,23 @@ for ii = 1:numel(ki)
 end
 end
 
-function M = time_windows_filtskip_one_scale(Y, s, nBins_eff, feff, o, nTOI, tCenters)
+function [M, short] = time_windows_filtskip_one_scale(Y, s, nBins_eff, feff, o, nTOI, tCenters)
 % Time-resolved filt-skip entropy: each window keeps the samples of all s
-% starting points, pooled or averaged as for the whole epoch.
+% starting points, pooled or averaged as for the whole epoch. short is true
+% when the windows are below StableMinBins (all NaN), each start of W points
+% counting W - m*(tau-1).
 nChan  = size(Y,1);
 M      = nan(nChan, nTOI);
 W      = max(1, round(o.TimeWin * feff));
+short  = false;
 if W < max(4, o.m+1), return; end
+pooled = strcmp(o.StartPoints,'pooled');
+short  = max(0, W - o.m*(o.tau-1)) * tern(pooled, s, 1) < o.StableMinBins;   % pooled: all s starts
+if short, return; end
 centers_bins = round(tCenters * feff) + 1;
 starts = min(centers_bins - floor(W/2), nBins_eff - W + 1);   % rounding can pass the end by one bin
 stops  = starts + W - 1;
 ki     = find(starts>=1 & stops<=nBins_eff);
-pooled = strcmp(o.StartPoints,'pooled');
 for ii = 1:numel(ki)
     tiAbs = ki(ii);
     acc   = zeros(nChan,1);

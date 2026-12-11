@@ -27,13 +27,26 @@ function [RCMFE, scales] = compute_RCMFE(data, varargin)
 %                       therefore not offered.
 %   'IncludeScale1'   : include scale 1 (= plain FuzzEn) (default = false).
 %                       Ignored for 'std'/'var' (single-point spread is undefined).
+%   'scales'          : explicit scale factors, e.g. round(t*fs) for time scales
+%                       t in seconds (default = [], use 'num_scales'). Positive
+%                       integers, used sorted and without repeats; replaces
+%                       'num_scales' and 'IncludeScale1'. Scale 1 is dropped for
+%                       'std'/'var', and scales with fewer than MinSamplesPerBin
+%                       coarse bins are dropped, with a warning.
 %   'MinSamplesPerBin': minimum coarse-grained bins for a valid FE estimate (default = 4)
+%   'StableMinBins'   : an entropy is reported only when the offset series pooled
+%                       at a scale hold at least this many points in total, an
+%                       offset series of n points counting n - m*(tau-1) (its m+1
+%                       templates plus m: n when tau = 1; phi values are pooled
+%                       over the offsets before the log). Below it the scale is
+%                       NaN, with a warning. The default 100 is 10^m for m = 2:
+%                       raise it to 10^m with a larger m.
 %   'Parallel'        : true/false (default = true)
 %   'Progress'        : true/false (default = true)
 %
 % Outputs
 %   RCMFE  : [n_channels x numel(scales)] refined composite multiscale fuzzy entropy
-%   scales : scales retained (2:S by default)
+%   scales : scales retained (2:S by default, else those of 'scales')
 %
 % Notes
 %   • RCMFE pools phi_m and phi_m+1 across all offset-shifted coarse-grained
@@ -70,7 +83,9 @@ p.addParameter('coarsing','mean',      @(s) any(strcmpi(s,{'median','mean','std'
 p.addParameter('num_scales', 30,       @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('zNorm', 0,             @(x) isnumeric(x) && isscalar(x) && ismember(x,0:4));
 p.addParameter('IncludeScale1', false, @(x) islogical(x) && isscalar(x));
+p.addParameter('scales', [],           @(x) isempty(x) || (isnumeric(x) && isreal(x) && isvector(x) && all(isfinite(x)) && all(x>=1) && all(x==round(x))));
 p.addParameter('MinSamplesPerBin', 4,  @(x) isnumeric(x) && isscalar(x) && x>=1);
+p.addParameter('StableMinBins', 100,   @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('Parallel', true,       @(x) islogical(x) && isscalar(x));
 p.addParameter('Progress', true,       @(x) islogical(x) && isscalar(x));
 p.parse(data, varargin{:});
@@ -83,7 +98,9 @@ coarseType   = p.Results.coarsing;
 nScales_req  = p.Results.num_scales;
 zNorm        = p.Results.zNorm;
 incScale1    = p.Results.IncludeScale1;
+scaleList    = p.Results.scales;
 minBinsHard  = p.Results.MinSamplesPerBin;
+minBinsStable = p.Results.StableMinBins;
 parallelMode = p.Results.Parallel;
 showProg     = p.Results.Progress;
 
@@ -97,29 +114,76 @@ if size(X,1) > size(X,2)
 end
 [nch, nSamp] = size(X);
 
-S    = max(1, floor(nScales_req));
 maxS = floor(nSamp / max(1, minBinsHard));
-if S > maxS
-    warning('compute_RCMFE:ReducingScales', ...
-        'Reducing num_scales from %d to %d to keep >=%d coarse bins at every scale.', ...
-        S, maxS, minBinsHard);
-    S = maxS;
-end
-if S < 1, S = 1; end
-
-% Scale range: skip scale 1 by default (matches MSE/MFE/mMSE/CMFE). Include it
-% only when requested and only for mean/median coarse-graining.
 isSpread = ismember(lower(strtrim(coarseType)), {'sd','std','standard deviation','var','variance'});
-if incScale1 && ~isSpread
-    scales = 1:S;
-else
-    if incScale1 && isSpread
-        warning('compute_RCMFE: IncludeScale1 ignored for spread coarse-graining (single-point spread is undefined).');
+if isempty(scaleList)
+    S = max(1, floor(nScales_req));
+    if S > maxS
+        warning('compute_RCMFE:ReducingScales', ...
+            'Reducing num_scales from %d to %d to keep >=%d coarse bins at every scale.', ...
+            S, maxS, minBinsHard);
+        S = maxS;
     end
-    scales = 2:S;
+    if S < 1, S = 1; end
+
+    % Scale range: skip scale 1 by default (matches MSE/MFE/mMSE/CMFE). Include it
+    % only when requested and only for mean/median coarse-graining.
+    if incScale1 && ~isSpread
+        scales = 1:S;
+    else
+        if incScale1 && isSpread
+            warning('compute_RCMFE:Scale1Dropped', 'compute_RCMFE: IncludeScale1 ignored for spread coarse-graining (single-point spread is undefined).');
+        end
+        scales = 2:S;
+    end
+    if isempty(scales)
+        error('compute_RCMFE:NoScales', 'compute_RCMFE: not enough samples/scales to compute even scale 2. Provide longer data or increase num_scales.');
+    end
+else
+    % Explicit scale list (replaces num_scales and IncludeScale1)
+    scales = unique(double(scaleList(:))).';
+    if isSpread && scales(1) == 1
+        warning('compute_RCMFE:Scale1Dropped', ...
+            'Dropping scale 1 for spread coarse-graining (single-point spread is undefined).');
+        scales(1) = [];
+    end
+    if isempty(scales)
+        error('compute_RCMFE:NoScales', ['No scale left: scale 1 was the only scale ' ...
+            'requested, and spread coarse-graining (SD or variance) starts at scale 2.']);
+    end
+    tooCoarse = scales > maxS;
+    if any(tooCoarse)
+        warning('compute_RCMFE:ReducingScales', ...
+            'Dropping scales %s to keep >=%d coarse bins at every scale.', ...
+            mat2str(scales(tooCoarse)), minBinsHard);
+        scales = scales(~tooCoarse);
+    end
+    if isempty(scales)
+        error('compute_RCMFE:NoScales', ...
+            'No scale left to compute (%d samples, >=%d coarse bins needed). Provide longer data or finer scales.', ...
+            nSamp, minBinsHard);
+    end
 end
-if isempty(scales)
-    error('compute_RCMFE: not enough samples/scales to compute even scale 2. Provide longer data or increase num_scales.');
+
+% RCMFE pools phi over the offsets before the log, so StableMinBins applies
+% to the points of all offset series that enter the pool together
+pooledPts = zeros(1, numel(scales));
+for ii = 1:numel(scales)
+    pooledPts(ii) = pooled_points(nSamp, scales(ii), max(minBinsHard, m+1), m*(tau-1));
+end
+shortScale = pooledPts < minBinsStable;
+if all(shortScale)
+    nNeed = nSamp;   % shortest data giving a value at the finest scale
+    while pooled_points(nNeed, scales(1), max(minBinsHard, m+1), m*(tau-1)) < minBinsStable
+        nNeed = nNeed + 1;
+    end
+    warning('compute_RCMFE:AllScalesShort', ...
+        'No entropy value: %d samples, while scale %d needs at least %d (StableMinBins %d, m %g, tau %g).', ...
+        nSamp, scales(1), nNeed, minBinsStable, m, tau);
+elseif any(shortScale)
+    warning('compute_RCMFE:ShortSeries', ...
+        'Entropy set to NaN at scales %s: fewer than %d points, n - m*(tau-1) per offset, pooled over the offset series (StableMinBins).', ...
+        mat2str(scales(shortScale)), minBinsStable);
 end
 
 [Xz, badCh] = prep_channels(X);   % fills missing samples, z-scores
@@ -128,9 +192,10 @@ coarseLabel = coarse_label(coarseType);
 
 RCMFE = nan(nch, numel(scales));
 if showProg
-    state = ternary(parallelMode && ~isempty(ver('parallel')), 'on', 'off');
-    fprintf('RCMFE: %d ch | m=%g, tau=%g, r=%g, n=%g | coarse=%s | zNorm=%d | scales=%d:%d | parallel=%s\n', ...
-        nch, m, tau, r, n_exp, coarseLabel, zNorm, scales(1), scales(end), state);
+    state = ternary(parallelMode && has_parallel(), 'on', 'off');
+    scaleStr = ternary(all(diff(scales) == 1), sprintf('%d:%d', scales(1), scales(end)), mat2str(scales));
+    fprintf('RCMFE: %d ch | m=%g, tau=%g, r=%g, n=%g | coarse=%s | zNorm=%d | scales=%s | parallel=%s\n', ...
+        nch, m, tau, r, n_exp, coarseLabel, zNorm, scaleStr, state);
 end
 
 useWB = ~parallelMode && usejava('desktop') && showProg;
@@ -143,7 +208,7 @@ if useWB
     end
 end
 
-useDQ = parallelMode && ~isempty(ver('parallel')) && showProg;
+useDQ = parallelMode && has_parallel() && showProg;
 if useDQ
     dq = parallel.pool.DataQueue;
     nDone = 0;
@@ -154,12 +219,13 @@ else
     dq = [];
 end
 
-if parallelMode && ~isempty(ver('parallel'))
+if parallelMode && has_parallel()
     parfor ch = 1:nch
         sig = Xz(ch,:);
         v = nan(1, numel(scales));
 
         for ii = 1:numel(scales)
+            if shortScale(ii), continue, end   % below StableMinBins: stays NaN
             s   = scales(ii);
             r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp);
 
@@ -202,6 +268,7 @@ else
         v = nan(1, numel(scales));
 
         for ii = 1:numel(scales)
+            if shortScale(ii), continue, end   % below StableMinBins: stays NaN
             s   = scales(ii);
             r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp);
 
@@ -263,8 +330,16 @@ end
 
 
 
-%% local helper
+%% local helpers
 
 function out = ternary(cond, a, b)
 if cond, out = a; else, out = b; end
+end
+
+function pts = pooled_points(nSamp, s, minHard, mTau)
+% Points pooled at scale s over the offset series that enter the average
+% (at least minHard points each), each counting n - m*(tau-1) = n - mTau
+nOff = floor((nSamp - (0:s-1)) / s);   % points per offset
+nOff = nOff(nOff >= minHard);
+pts  = sum(max(0, nOff - mTau));
 end

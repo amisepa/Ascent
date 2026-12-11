@@ -42,8 +42,23 @@ function [MSE, scales, CI] = compute_MSE(data, varargin)
 %                     4  r*mad  (median absolute deviation)
 %                     See Castiglioni et al. (2017) for the fixed vs varying
 %                     tolerance discussion.
-%     'IncludeScale1' include scale 1 (= plain SampEn)  (default false)
-%     'MinSamplesPerBin','StableMinBins','Parallel','Progress' as before.
+%     'IncludeScale1' include scale 1 (= plain SampEn)  (default false).
+%                     Ignored, with a warning, for 'std'/'var' (the spread
+%                     of a single sample is undefined).
+%     'scales'        explicit scale factors, e.g. round(t*fs) for time
+%                     scales t in seconds (default [] = use 'num_scales').
+%                     Positive integers, used sorted and without repeats;
+%                     replaces 'num_scales' and 'IncludeScale1' (scale 1 is
+%                     dropped for 'std'/'var'). Scales with fewer than
+%                     MinSamplesPerBin coarse bins are dropped with a warning.
+%     'MinSamplesPerBin' coarser scales than nSamples/MinSamplesPerBin are
+%                     dropped (default 4)
+%     'StableMinBins' an entropy is reported only when its coarse-grained
+%                     series of n points has n - m*(tau-1) >= StableMinBins
+%                     (its m+1 templates plus m: n when tau = 1); below it the
+%                     scale is NaN, with a warning. The default 100 is 10^m
+%                     for m = 2: raise it to 10^m with a larger m.
+%     'Parallel','Progress' as before.
 %
 %   NOTE ON DEFAULTS: the default coarse-graining is now 'mean' (classic
 %   Costa MSE). 'std'/'var' coarse-graining yield generalized MSE
@@ -70,6 +85,7 @@ p.addParameter('coarsing','mean',      @(s) any(strcmpi(s,{'median','mean','std'
 p.addParameter('num_scales', 30,       @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('zNorm', 0,            @(x) isnumeric(x) && isscalar(x) && ismember(x,0:4));
 p.addParameter('IncludeScale1', false, @(x) islogical(x) && isscalar(x));
+p.addParameter('scales', [],           @(x) isempty(x) || (isnumeric(x) && isreal(x) && isvector(x) && all(isfinite(x)) && all(x>=1) && all(x==round(x))));
 p.addParameter('MinSamplesPerBin', 4,  @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('StableMinBins', 100,   @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('Parallel', true,       @(x) islogical(x) && isscalar(x));
@@ -83,6 +99,7 @@ coarseType    = p.Results.coarsing;
 nScales_req   = p.Results.num_scales;
 zNorm        = p.Results.zNorm;
 incScale1     = p.Results.IncludeScale1;
+scaleList     = p.Results.scales;
 minBinsAll    = p.Results.MinSamplesPerBin;
 minBinsStable = p.Results.StableMinBins;
 parallelMode  = p.Results.Parallel;
@@ -100,24 +117,78 @@ end
 [nch, nSamp] = size(X);
 
 % ---------------- Cap S so every scale has >= minBinsAll coarse bins -----
-S = max(1, floor(nScales_req));
 maxS = floor(nSamp / max(1, minBinsAll));
-if S > maxS
-    warning('compute_MSE:ReducingScales', ...
-        'Reducing num_scales from %d to %d to keep >=%d coarse bins at every scale.', ...
-        S, maxS, minBinsAll);
-    S = maxS;
-end
-if S < 1
-    S = 1;
-end
+% Scale 1 of a spread statistic would be the SD of a single sample
+isSpread = ismember(lower(strtrim(coarseType)), {'sd','std','standard deviation','var','variance'});
+if isempty(scaleList)
+    S = max(1, floor(nScales_req));
+    if S > maxS
+        warning('compute_MSE:ReducingScales', ...
+            'Reducing num_scales from %d to %d to keep >=%d coarse bins at every scale.', ...
+            S, maxS, minBinsAll);
+        S = maxS;
+    end
+    if S < 1
+        S = 1;
+    end
 
-if incScale1
-    scales = 1:S;
+    if incScale1 && ~isSpread
+        scales = 1:S;
+    else
+        if incScale1 && isSpread
+            warning('compute_MSE:Scale1Dropped', ...
+                'IncludeScale1 ignored for spread coarse-graining (single-point spread is undefined).');
+        end
+        scales = 2:S;      % skip scale 1 (plain SampEn), preserved default
+    end
+    if isempty(scales)
+        error('compute_MSE:NoScales', ...
+            'Not enough samples/scales to compute even scale 2 (%d samples, >=%d coarse bins per scale). Provide longer data or increase num_scales.', ...
+            nSamp, minBinsAll);
+    end
 else
-    scales = 2:S;      % skip scale 1 (plain SampEn), preserved default
+    % Explicit scale list (replaces num_scales and IncludeScale1)
+    scales = unique(double(scaleList(:))).';
+    if isSpread && scales(1) == 1
+        warning('compute_MSE:Scale1Dropped', ...
+            'Dropping scale 1 for spread coarse-graining (single-point spread is undefined).');
+        scales(1) = [];
+    end
+    if isempty(scales)
+        error('compute_MSE:NoScales', ['No scale left: scale 1 was the only scale ' ...
+            'requested, and spread coarse-graining (SD or variance) starts at scale 2.']);
+    end
+    tooCoarse = scales > maxS;
+    if any(tooCoarse)
+        warning('compute_MSE:ReducingScales', ...
+            'Dropping scales %s to keep >=%d coarse bins at every scale.', ...
+            mat2str(scales(tooCoarse)), minBinsAll);
+        scales = scales(~tooCoarse);
+    end
+    if isempty(scales)
+        error('compute_MSE:NoScales', ...
+            'No scale left: %d samples give fewer than %d coarse bins at every requested scale.', ...
+            nSamp, minBinsAll);
+    end
 end
 nScales = numel(scales);
+
+% Scales whose coarse-grained series is too short for a stable estimate
+% stay NaN (mse_one_channel applies the same rule). StableMinBins counts
+% n - m*(tau-1) points: the m+1 templates (n - m*tau) plus m.
+minHard    = max(minBinsAll, m+1);
+minPts     = minBinsStable + m*(tau-1);
+nBinsAll   = floor(nSamp ./ scales);
+shortScale = nBinsAll < minHard | nBinsAll < minPts;
+if all(shortScale)
+    warning('compute_MSE:AllScalesShort', ...
+        'No entropy value: %d samples, while scale %d needs at least %d (StableMinBins %d, m %g, tau %g).', ...
+        nSamp, scales(1), scales(1) * ceil(max(minHard, minPts)), minBinsStable, m, tau);
+elseif any(shortScale)
+    warning('compute_MSE:ShortSeries', ...
+        'Entropy set to NaN at scales %s: fewer than %d points, n - m*(tau-1), in the coarse-grained series (StableMinBins).', ...
+        mat2str(scales(shortScale)), minBinsStable);
+end
 
 % ---------------- Fill missing & z-score per channel (ONCE) --------------
 [Xz, badCh] = prep_channels(X);
@@ -129,9 +200,14 @@ MSE = nan(nch, nScales);
 coarseLabel = coarse_label(coarseType);
 
 if showProgress
-    parOn = parallelMode && ~isempty(ver('parallel'));
-    fprintf('MSE: %d ch | m=%g, tau=%g, r=%g | coarse=%s | zNorm=%d | scales=%d..%d | parallel=%s\n', ...
-        nch, m, tau, r, coarseLabel, zNorm, scales(1), scales(end), string(parOn));
+    parOn = parallelMode && has_parallel();
+    if all(diff(scales) == 1)
+        scaleStr = sprintf('%d..%d', scales(1), scales(end));
+    else
+        scaleStr = mat2str(scales);
+    end
+    fprintf('MSE: %d ch | m=%g, tau=%g, r=%g | coarse=%s | zNorm=%d | scales=%s | parallel=%s\n', ...
+        nch, m, tau, r, coarseLabel, zNorm, scaleStr, string(parOn));
 end
 
 % ---------------- Progress helpers ----------------
@@ -145,7 +221,7 @@ if useWB
     end
 end
 
-useDQ = parallelMode && ~isempty(ver('parallel')) && showProgress;
+useDQ = parallelMode && has_parallel() && showProgress;
 if useDQ
     dq = parallel.pool.DataQueue;
     nDone = 0;
@@ -155,7 +231,7 @@ else
 end
 
 % ---------------- Compute per channel ------------------------------------
-if parallelMode && ~isempty(ver('parallel'))
+if parallelMode && has_parallel()
     parfor ch = 1:nch
         MSE(ch,:) = mse_one_channel(Xz(ch,:), m, r, tau, coarseType, zNorm, ...
             scales, minBinsAll, minBinsStable, false, ch, nch);
@@ -216,7 +292,7 @@ for si = 1:numel(scales)
     end
 
     nBins     = numel(cg);
-    minNeeded = max([minBinsAll, m+1, minBinsStable]);
+    minNeeded = max([minBinsAll, m+1, minBinsStable + m*(tau-1)]);   % points; see StableMinBins
     if nBins < minNeeded
         if showProgress
             fprintf('  [drop] ch %d: scale %d nBins=%d (<%d)\n', ch, s, nBins, minNeeded);

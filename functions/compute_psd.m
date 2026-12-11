@@ -102,7 +102,7 @@ fMask = freqs_full >= opt.freqRange(1) & freqs_full <= opt.freqRange(2);
 freqs = freqs_full(fMask)';
 psd   = nan(nChan, sum(fMask));
 
-if opt.Parallel
+if opt.Parallel && has_parallel()
 
     % parfor: progress tracking via per-channel fprintf (no in-place overwrite,
     % parfor workers write asynchronously so order is not guaranteed)

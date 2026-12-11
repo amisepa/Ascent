@@ -31,9 +31,47 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %     'parallel'         - Use parallel computing, logical (default: true)
 %     'progress'         - Track progress in console, logical (default: true)
 %
+%   HigFracDim:
+%     'kmax'             - Largest Higuchi interval in samples (default: 16)
+%
+%   FracDim (box-counting) changes with the data length itself: compare it only
+%   between signals of equal length.
+%
+%   Sampling rate:
+%     'timebase'         - A rate in Hz (e.g. 256) at which tau, Higuchi's intervals
+%                          and the multiscale scales are counted: at fs Hz each is
+%                          multiplied by fs/timebase and rounded to whole samples
+%                          (tau for SampEn, FuzzEn and mvFuzzEn only), so
+%                          that data recorded at different rates are analysed over
+%                          the same durations (default: [] = counted in samples).
+%                          'timescales' takes precedence for the scales. ExSEnt and
+%                          FracDim have no such parameter: resample the data to
+%                          compare rates.
+%                          For multiscale measures only the scales are counted at
+%                          that rate (tau then counts coarse-grained samples, which
+%                          already span the same time); with data below the
+%                          timebase rate, mMSE can then include scale 1.
+%                          Entropy and fractal values depend on the rate: ASCENT
+%                          warns once per rate and session when the data are not
+%                          at 256 Hz (except where 'timebase' or 'timescales' came
+%                          close: MFE, CMFE, RCMFE with mean coarse-graining,
+%                          RCmvMFE, mvFuzzEn and HigFracDim at 2 or 4 times the
+%                          timebase rate, mMSE at 2 times),
+%                          below 20 s of data, and for MSE and mMSE at
+%                          scales whose coarse-grained series have fewer than 30^m
+%                          samples (warning IDs 'ascent:samplingRate' and
+%                          'ascent:shortData'). See the README, 'Sampling rate and
+%                          data length'.
+%
 %   Multiscale measures (MSE, mMSE, MFE, RCMFE, RCmvMFE):
 %     'coarsing'         - Coarse-graining method: 'mean', 'median', 'std', 'var' (default: 'mean')
 %     'num_scales'       - Number of scale factors (default: 30)
+%     'timescales'       - Time scales in seconds, in place of 'num_scales', e.g.
+%                          (2:30)/256. Each is rounded to a whole number of samples
+%                          at the dataset's rate (with a warning if that moves it by
+%                          more than 5%), so that datasets recorded at different rates
+%                          are coarse-grained over the same durations. The durations
+%                          used are saved in .timescales.
 %     'zNorm'            - Varying-tolerance rescaling across scales, integer 0-4
 %                          (default: 0 = OFF, i.e. fixed tolerance / classic Costa)
 %                            1 = std, 2 = var, 3 = mad(mean), 4 = mad(median)
@@ -264,6 +302,7 @@ progress         = p.progress;
 coarsing         = p.coarsing;
 num_scales       = p.num_scales;
 IncludeScale1    = p.IncludeScale1;
+kmax             = p.kmax;
 zNorm            = p.zNorm;
 filter_mode      = p.filter_mode;
 FilterType       = p.FilterType;
@@ -340,7 +379,7 @@ end
 % ----------------------------
 % Parpool management
 % ----------------------------
-hasPCT = ~isempty(ver('parallel')) && license('test', 'Distrib_Computing_Toolbox');   % optional
+hasPCT = has_parallel();   % optional: installed and licensed
 if parallel && ~hasPCT
     disp('Parallel Computing Toolbox not found: running serially.');
     parallel = false;
@@ -412,12 +451,81 @@ elseif isfield(EEG,'event') && ~isempty(EEG.event) && isfield(EEG.event,'type')
 end
 
 % Preallocate
-if contains(lower(measure), {'mse','mmse','mfe','cmfe','rcmfe','rcmvmfe'})
+isMultiscale = contains(lower(measure), {'mse','mmse','mfe','cmfe','rcmfe','rcmvmfe'});
+if isMultiscale
     entropy = nan(nChan, num_scales);
 else
     entropy = nan(nChan, 1);
 end
 scales = {};
+scaleList = [];   % [] = scales from num_scales
+if isMultiscale && ~isempty(p.timescales)
+    scaleList = time_to_scales(p.timescales, fs, true);
+end
+if ~isMultiscale && ~isempty(p.timescales)
+    warning('ascent_compute: ''timescales'' applies to the multiscale measures only; ignored for %s.', measure);
+end
+if isMultiscale && ~isempty(p.timescales) && IncludeScale1
+    warning('ascent_compute: ''IncludeScale1'' is ignored when ''timescales'' are given (list scale 1 among them).');
+end
+% 'timebase': lags, Higuchi intervals and scales counted as at that rate
+higK = [];        % [] = 1:kmax
+if ~isempty(p.timebase)
+    q = fs / p.timebase;
+    if any(strcmpi(measure, {'sampen','fuzzen','mvfuzzen'}))
+        tq  = tau * q;
+        tau = max(1, round(tq));
+        if any(abs(tau - tq) ./ tq > .05)
+            warning('ascent_compute: at %g Hz, tau = %s samples is %s ms (%s ms at %g Hz).', ...
+                fs, mat2str(tau), mat2str(round(1000 * tau / fs, 3, 'significant')), ...
+                mat2str(round(1000 * tq / fs, 3, 'significant')), p.timebase);
+        end
+    elseif strcmpi(measure, 'higfracdim')
+        kq   = (1:kmax) * q;
+        higK = unique(max(1, round(kq)));
+        if numel(higK) < kmax
+            warning('ascent_compute: at %g Hz, Higuchi intervals 1-%d at %g Hz round to %d distinct intervals.', ...
+                fs, kmax, p.timebase, numel(higK));
+        end
+    elseif isMultiscale && isempty(p.timescales)
+        spread = ~isempty(coarsing) && any(strcmpi(coarsing, {'std','sd','standard deviation','var','variance'}));
+        if strcmpi(measure, 'rcmvmfe') && ~spread, base = 1:num_scales;
+        elseif IncludeScale1 && ~spread && ~strcmpi(measure, 'mmse'), base = 1:num_scales;
+        else, base = 2:num_scales;
+        end
+        scaleList = time_to_scales(base / p.timebase, fs, false);
+    elseif any(strcmpi(measure, {'exsent','fracdim'}))
+        warning(['ascent_compute: %s has no lag, interval or scale to count in time, so ''timebase'' ' ...
+            'changes nothing. Resample the data to compare rates.'], measure);
+    end
+end
+
+% Sampling rate and data length: values depend on both (see the README,
+% 'Sampling rate and data length')
+% 'timebase' and 'timescales' silence the rate warning only where they came
+% close to the reference rate in the study: MFE, CMFE, RCMFE with mean
+% coarse-graining, RCmvMFE, mvFuzzEn and HigFracDim at 2 or 4 times that rate,
+% mMSE at 2 times ('timescales' is ignored by the single-scale measures)
+spreadCG = ~isempty(coarsing) && any(strcmpi(coarsing, {'std','sd','standard deviation','var','variance'}));
+inTime = false;
+useTime = ~isempty(p.timebase) || (isMultiscale && ~isempty(p.timescales));
+if useTime
+    if isempty(p.timebase), ref = 256; else, ref = p.timebase; end
+    q = fs / ref;
+    okRatio = abs(q - round(q)) < 1e-9 && any(round(q) == [2 4]);
+    if strcmpi(measure, 'mmse')
+        inTime = abs(q - 2) < 1e-9;
+    elseif any(strcmpi(measure, {'mfe','cmfe','rcmvmfe','mvfuzzen','higfracdim'})) || ...
+            (strcmpi(measure, 'rcmfe') && ~spreadCG)
+        inTime = okRatio;
+    end
+end
+% First scale computed by default (MSE starts at scale 1 only with
+% IncludeScale1 and mean coarse-graining; mMSE always at 2)
+s1 = 2;
+if strcmpi(measure, 'mse') && IncludeScale1 && ~spreadCG, s1 = 1; end
+check_rate_and_length(measure, fs, size(data, 2), inTime, isMultiscale, scaleList, ...
+    s1:num_scales, m, TimeOnly);
 
 % ----------------------------
 % Compute
@@ -456,8 +564,10 @@ switch lower(measure)
 
     case 'higfracdim'
         % Higuchi Fractal Dimension - Higuchi (1988)
-        [entropy, SD, info] = compute_HigFracDim(data, ...
-            'Kmax', 16, 'RobustFit', 'theilsen', 'MinScales', 4, ...
+        kArgs = {'Kmax', kmax};
+        if ~isempty(higK), kArgs = [kArgs, {'K', higK}]; end
+        [entropy, SD, info] = compute_HigFracDim(data, kArgs{:}, ...
+            'RobustFit', 'theilsen', 'MinScales', 4, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'aperiodic'
@@ -537,14 +647,14 @@ switch lower(measure)
 
         % Ascent improved MSE (BUG???)
         [entropy, scales] = compute_MSE(data, 'm', m, 'tau', tau, 'r', r, ...
-            'coarsing', coarsing, 'num_scales', num_scales, 'zNorm', zNorm, ...
+            'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, 'zNorm', zNorm, ...
             'IncludeScale1', IncludeScale1, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'mmse'
         % Modified MSE - Kosciessa et al. (2020)
         [entropy, scales, info] = compute_mMSE(data, 'Fs', fs, ...
-            'm', m, 'tau', tau, 'r', r, 'num_scales', num_scales, 'coarsing', coarsing, ...
+            'm', m, 'tau', tau, 'r', r, 'num_scales', num_scales, 'scales', scaleList, 'coarsing', coarsing, ...
             'filter_mode', filter_mode, 'FilterType', FilterType, 'StartPoints', StartPoints, ...
             'TimeWin', TimeWin, 'TimeStep', TimeStep, 'TimeOnly', TimeOnly, ...
             'Parallel', parallel, 'Progress', progress);
@@ -553,28 +663,28 @@ switch lower(measure)
         % Multiscale Fuzzy Entropy - Azami & Escudero (2016)
         [entropy, scales] = compute_MFE(data, 'm', m, ...
             'tau', tau, 'r', r, 'n', n, 'Kernel', kernel_meth, 'Mode', p.fuzzy_mode, ...
-            'coarsing', coarsing, 'num_scales', num_scales, ...
+            'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, ...
             'zNorm', zNorm, 'IncludeScale1', IncludeScale1, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'cmfe'
         % Composite Multiscale Fuzzy Entropy (CMFE) - Azami & Escudero (2016)
         [entropy, scales] = compute_CMFE(data, 'm', m, 'tau', tau, ...
-            'r', r, 'n', n, 'Mode', p.fuzzy_mode, 'coarsing', coarsing, 'num_scales', num_scales, ...
+            'r', r, 'n', n, 'Mode', p.fuzzy_mode, 'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, ...
             'zNorm', zNorm, 'IncludeScale1', IncludeScale1, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'rcmfe'
         % Refined Composite Multiscale Fuzzy Entropy (RCMFE) - Azami & Escudero (2016)
         [entropy, scales] = compute_RCMFE(data, 'm', m, 'tau', tau, ...
-            'r', r, 'n', n, 'coarsing', coarsing, 'num_scales', num_scales, ...
+            'r', r, 'n', n, 'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, ...
             'zNorm', zNorm, 'IncludeScale1', IncludeScale1, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'rcmvmfe'
         % Refined Composite Multivariate Multiscale Fuzzy Entropy
         [entropy, scales] = compute_RCmvMFE(data, 'm', m, 'tau', tau, 'r', r, 'n', n, ...
-            'coarsing', coarsing, 'num_scales', num_scales, ...
+            'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, ...
             'Parallel', parallel, 'Progress', progress);
 
     otherwise
@@ -661,8 +771,16 @@ if isICA
         EEG.ascent.(measure).ic_info = ascent_ic_info(size(icawinv,2), icl, dip, chanlocs, [], icawinv);
     end
 end
-if contains(lower(measure), {'mse','mmse','mfe','rcmfe','rcmvmfe'})
+if isMultiscale
     EEG.ascent.(measure).scales = scales;
+    sc = scales;   % mMSE returns labels; its scale factors are in info.scales
+    if iscell(sc) && exist('info','var') && isstruct(info) && isfield(info,'scales'), sc = info.scales; end
+    if isnumeric(sc) && ~isempty(sc)
+        EEG.ascent.(measure).timescales = double(sc) / fs;   % seconds
+    end
+end
+if ~isempty(p.timebase)
+    EEG.ascent.(measure).timebase = struct('rate', p.timebase, 'tau', tau, 'higuchi_k', higK);
 end
 if ~isempty(covariates)
     EEG.ascent.(measure).covariates = covariates;
@@ -702,6 +820,16 @@ if vis
             sf = scale_frequencies(measure, scales, fs, coarsing, infoArg);
             if ~isempty(sf.hz), icaArgs = {'scaleFreq', sf}; end
         end
+        % Scale axes: the scale factors (mMSE returns labels; its numbers are in
+        % info.scales), or in ms when the scales were set in time
+        plotScales = scales;
+        if iscell(scales) && exist('info','var') && isstruct(info) && isfield(info,'scales')
+            plotScales = info.scales;
+        end
+        if isMultiscale && (~isempty(p.timescales) || ~isempty(p.timebase)) && isnumeric(plotScales)
+            plotScales = round(1000 * double(plotScales) / fs, 3, 'significant');
+            icaArgs = [icaArgs, {'scaleUnit', 'ms'}];
+        end
         if isICA && ~any(strcmpi(measure, {'mvFuzzEn','RCmvMFE'}))   % one value for all ICs: no map
             icaArgs = [icaArgs, {'ICA', true, 'icawinv', icawinv}];
             if isfield(EEG,'dipfit') && ~isempty(EEG.dipfit)
@@ -731,10 +859,10 @@ if vis
                     plot_mMSE_timecourse(info.mse_time, info.time_sec, scales);
                 end
                 if ~info.TimeOnly && ~all(isnan(entropy(:)))
-                    ascent_plot(entropy, chanlocs, measure, scales, icaArgs{:});
+                    ascent_plot(entropy, chanlocs, measure, plotScales, icaArgs{:});
                 end
             otherwise
-                ascent_plot(entropy, chanlocs, measure, scales, icaArgs{:});
+                ascent_plot(entropy, chanlocs, measure, plotScales, icaArgs{:});
         end
     else
         disp("Ascent's visualizations require more than 1 signal.");
@@ -853,11 +981,42 @@ else
 end
 
 
+function s = time_to_scales(t, fs, strict)
+% Whole-sample scale factors for time scales t (seconds) at fs Hz. Scales
+% shorter than one sample are an error when given ('timescales'), and are
+% dropped with a warning when derived from 'timebase'.
+f = t(:)' * fs;
+s = round(f);
+if any(s < 1)
+    if strict
+        error('ascent_compute: time scale(s) %s s shorter than one sample at %g Hz.', mat2str(t(s < 1), 4), fs);
+    end
+    warning('ascent_compute: time scale(s) %s s are shorter than one sample at %g Hz and are left out.', ...
+        mat2str(t(s < 1), 4), fs);
+    f = f(s >= 1); s = s(s >= 1);
+    if isempty(s), error('ascent_compute: no time scale of at least one sample at %g Hz.', fs); end
+end
+moved = abs(s - f) ./ f > .05;
+if any(moved)
+    warning('ascent_compute: at %g Hz, the time scale(s) %s s become %s s (whole samples).', ...
+        fs, mat2str(f(moved) / fs, 4), mat2str(s(moved) / fs, 4));
+end
+su = unique(s);
+if numel(su) < numel(s)
+    dup = su(histcounts(s, [su - .5, su(end) + .5]) > 1);
+    warning(['ascent_compute: at %g Hz, time scales %s s fall on the same number of samples (%s) and ' ...
+        'are computed once. Use .timescales to align datasets.'], fs, ...
+        mat2str(f(ismember(s, dup)) / fs, 4), mat2str(dup));
+end
+s = su;
+
+
 function keys = setting_keys()
 % p field and the name ascent_get_params reads it under, for every setting
 keys = { ...
     'domain','domain'; 'tau','tau'; 'm','m'; 'r','r'; 'vis','vis'; 'parallel','parallel'; ...
     'progress','progress'; 'coarsing','coarsing'; 'num_scales','num_scales'; ...
+    'timescales','timescales'; 'kmax','kmax'; 'timebase','timebase'; ...
     'IncludeScale1','includescale1'; 'zNorm','znorm'; 'filter_mode','filter_mode'; ...
     'FilterType','filtertype'; 'StartPoints','startpoints'; 'scaleFreq','scalefreq'; ...
     'TimeWin','timewin'; 'TimeStep','timestep'; 'TimeOnly','timeonly'; 'n','n'; ...
@@ -1055,7 +1214,10 @@ if isSDvar
         'of each window is not a filter, so a scale has no frequency range.']);
     return
 end
-if iscell(scales), sc = 2:numel(scales)+1; else, sc = double(scales(:)); end
+if ~iscell(scales),                                  sc = double(scales(:));
+elseif isstruct(info) && isfield(info, 'scales'),    sc = double(info.scales(:));
+else,                                                sc = 2:numel(scales)+1;
+end
 sf.hz     = nyq ./ sc(:);
 sf.approx = true;
 warning(['ascent_compute: scale frequencies are approximate. Averaging s samples is a weak ' ...
@@ -1077,4 +1239,55 @@ if ~hasLocs
 end
 if isempty(EEG.ref)
     warning('EEG data not referenced. Referencing is strongly recommended (e.g., average-reference).');
+end
+
+
+%% Sampling rate and length (before computing)
+function check_rate_and_length(measure, fs, nPts, inTime, isMultiscale, scaleList, defScales, m, timeOnly)
+% Warnings on the sampling rate and the data length, from the 2026 simulation
+% and test-retest study (assess_rate_and_length.m). Identifiers
+% 'ascent:samplingRate' and 'ascent:shortData' turn them off.
+persistent warnedRates
+
+% Rate: once per MATLAB session and rate (not for the aperiodic fit, in Hz)
+ws = warning('query', 'ascent:samplingRate');
+if ~strcmpi(measure, 'aperiodic') && abs(fs - 256) > 1e-9 && ~inTime && ~any(warnedRates == fs) && strcmp(ws.state, 'on')
+    warnedRates(end+1) = fs;   % only when shown: a silenced call does not use it up
+    warning('ascent:samplingRate', ['ascent_compute: data at %g Hz. Entropy and fractal values ' ...
+        'depend on the sampling rate (on simulated EEG, the same settings at 512-1024 Hz moved ' ...
+        'them by a median 1-5 between-subject SDs from their value at 256 Hz). Compare data recorded ' ...
+        'at one rate only. To pool rates, low-pass every dataset below the lowest rate''s ' ...
+        'anti-alias corner and resample all of them to one rate (pop_resample), which was ' ...
+        'exact on band-limited data. ''timebase'' and ''timescales'' come close only at 2 or 4 ' ...
+        'times the reference rate for MFE, CMFE, RCMFE with mean coarse-graining, RCmvMFE, ' ...
+        'mvFuzzEn and HigFracDim, and at 2 times for mMSE. This ' ...
+        'warning is shown once per rate and session.'], fs);
+end
+
+% Length
+if timeOnly, return; end
+dur = nPts / fs;
+if dur < 20 && ~strcmpi(measure, 'fracdim')
+    warning('ascent:shortData', ['ascent_compute: %.3g s of data. On 40 eyes-closed recordings, ' ...
+        'the lower bound of split-half reliability (ICC) reached .75 at 20 s for SampEn, FuzzEn, ' ...
+        'HigFracDim, mvFuzzEn, the aperiodic fit and scale 2 of the multiscale measures, and ' ...
+        'coarse scales need more (ExSEnt stayed below .7 at every length). Use at least 20 s, ' ...
+        'and the same length in every condition.'], dur);
+end
+if isMultiscale && any(strcmpi(measure, {'mse', 'mmse'}))
+    if strcmpi(measure, 'mse'), mname = 'MSE'; else, mname = 'mMSE'; end
+    if isempty(scaleList), sc = defScales; else, sc = scaleList(:)'; end
+    need = 30^m;   % samples per coarse-grained series (900 for m = 2, as Grandy et al. 2016 advise)
+    short = sc(nPts ./ sc < need);
+    if ~isempty(short)
+        warning('ascent:shortData', ['ascent_compute: from scale %d, %s has fewer than %d samples per ' ...
+            'coarse-grained series (30^m for m = %d; %d samples at %g Hz). Sample entropy is ' ...
+            'biased and noisy there: on simulated EEG it needed about 900-1500 samples per series ' ...
+            '(%.3g s at scale %d). Read these scales with care or use more data.'], ...
+            short(1), mname, need, m, nPts, fs, need * max(sc) / fs, max(sc));
+    elseif strcmpi(measure, 'mse') && dur < 30 && any(sc >= 5) && dur >= 20
+        warning('ascent:shortData', ['ascent_compute: %.3g s of data. On 40 eyes-closed ' ...
+            'recordings, MSE needed 30 s for a split-half reliability (ICC) lower bound of .75 ' ...
+            'from scale 5.'], dur);
+    end
 end

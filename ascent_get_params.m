@@ -34,6 +34,8 @@ function [p, EEG] = ascent_get_params(EEG, varargin)
 %   Multiscale (MSE, mMSE, MFE, RCMFE, RCmvMFE):
 %     p.coarsing         coarse-graining: 'mean'|'median'|'std'|'var'   (default: 'mean')
 %     p.num_scales       number of scale factors                        (default: 30)
+%     p.timescales       time scales in seconds, in place of num_scales (default: [])
+%                        rounded to whole samples in ascent_compute
 %     p.zNorm            varying-tolerance rescaling, integer 0-4       (default: 0 = OFF)
 %                        Ignored by mMSE and RCmvMFE (not supported).
 %     p.filter_mode      'lowpass' | 'narrowband' | 'none' (mMSE only)  (default: 'lowpass' if mMSE)
@@ -51,6 +53,13 @@ function [p, EEG] = ascent_get_params(EEG, varargin)
 %     p.kernel_meth    kernel type: 'exponential'|...         (default: 'exponential')
 %     p.blocksize      block size for fuzzy computation       (default: 256)
 %     p.fuzzy_mode     'local' | ...                          (default: 'local')
+%
+%   HigFracDim:
+%     p.kmax           largest Higuchi interval in samples   (default: 16)
+%
+%   Sampling rate:
+%     p.timebase       rate (Hz) at which tau, Higuchi intervals and scales are
+%                      counted, in place of samples           (default: [])
 %
 %   Aperiodic:
 %     p.freqRange      PSD frequency range [fMin fMax] Hz     (default: [1 40])
@@ -90,6 +99,9 @@ p.progress         = [];
 % Multiscale
 p.coarsing         = [];
 p.num_scales       = [];
+p.timescales       = [];
+p.kmax             = [];
+p.timebase         = [];
 p.IncludeScale1    = [];
 p.zNorm            = [];
 p.filter_mode      = [];
@@ -202,6 +214,11 @@ else
             case 'progress',         p.progress         = logical(val);
             case 'coarsing',         p.coarsing         = val;
             case 'num_scales',       p.num_scales       = double(val);
+            case 'timescales'
+                if ~isnumeric(val), error('timescales must be numeric (seconds).'); end
+                p.timescales = double(val);
+            case 'kmax',             p.kmax             = double(val);
+            case 'timebase',         p.timebase         = double(val);
             case 'includescale1',    p.IncludeScale1    = logical(val);
             case 'znorm',            p.zNorm            = double(val);
             case 'filter_mode',      p.filter_mode      = val;
@@ -268,9 +285,20 @@ if isempty(p.tau)
     disp('No time lag selected: using tau = 1 (default).');
     p.tau = 1;
 end
+% mvFuzzEn also takes one value per channel
+perChan = strcmpi(p.measure, 'mvFuzzEn');
+if isempty(p.tau) || (~isscalar(p.tau) && ~perChan) || ~all(isfinite(p.tau(:))) || any(p.tau(:) < 1) || any(p.tau(:) ~= round(p.tau(:)))
+    error('tau must be a whole number of samples (1, 2, ...); see ''timebase'' to count it in time.');
+end
+if ~isempty(p.timebase) && ~(isscalar(p.timebase) && isfinite(p.timebase) && p.timebase > 0)
+    error('timebase must be a sampling rate in Hz, e.g. 256.');
+end
 if isempty(p.m)
     disp('No embedding dimension selected: using m = 2 (default).');
     p.m = 2;
+end
+if isempty(p.m) || (~isscalar(p.m) && ~perChan) || ~all(isfinite(p.m(:))) || any(p.m(:) < 1) || any(p.m(:) ~= round(p.m(:)))
+    error('m (embedding dimension) must be a positive whole number.');
 end
 if isempty(p.r)
     disp('No similarity bound selected: using r = 0.15 (default).');
@@ -307,6 +335,9 @@ if contains(lower(p.measure), {'mse','mmse','mfe','cmfe','rcmfe','rcmvmfe'})
     end
     if isempty(p.IncludeScale1)
         p.IncludeScale1 = false;   % multiscale measures skip scale 1 by default
+    end
+    if ~isempty(p.timescales) && ~(isvector(p.timescales) && all(isfinite(p.timescales) & p.timescales > 0))
+        error('timescales must be a vector of positive durations in seconds.');
     end
     % mMSE and RCmvMFE have no varying-tolerance option; say so rather than
     % silently dropping the request.
@@ -360,6 +391,16 @@ if contains(lower(p.measure), {'fuzzen','mfe','cmfe','rcmfe','rcmvmfe'})
         warning('fuzzy_mode applies to FuzzEn, MFE and CMFE only.');
         p.fuzzy_mode = 'local';
     end
+end
+
+% Higuchi fractal dimension
+if strcmpi(p.measure, 'HigFracDim')
+    if isempty(p.kmax), p.kmax = 16; end
+    if ~isscalar(p.kmax) || ~isfinite(p.kmax) || p.kmax < 4 || p.kmax ~= round(p.kmax)
+        error('kmax must be a whole number of at least 4 (the fit needs 4 intervals).');
+    end
+elseif ~isempty(p.kmax)
+    warning('kmax applies to HigFracDim only; ignored for %s.', p.measure);
 end
 
 % ExSEnt segments the signal at its extrema and has no time lag

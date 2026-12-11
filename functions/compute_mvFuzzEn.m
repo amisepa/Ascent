@@ -69,7 +69,7 @@ n_exp      = p.Results.n;
 kernelType = lower(p.Results.Kernel);
 blockSize  = p.Results.BlockSize;
 pdistMaxGB = p.Results.pdistMaxGB;
-doPar      = p.Results.Parallel && ~isempty(ver('parallel'));
+doPar      = p.Results.Parallel && has_parallel();
 showProg   = p.Results.Progress;
 
 % ---------- Enforce [n_channels x n_samples] ----------
