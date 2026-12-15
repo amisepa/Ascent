@@ -1,17 +1,6 @@
 # ASCENT: TODO
 
-## Status 2026-12-14 (version 2.4, released 2026-12-14)
-- DONE: EnvDFA (DFA and CV of band-limited amplitude envelopes) and Irreversibility (ordinal and
-  moment), channels and ICs, GUI, history, surrogates, figures, tests (test_temporal_structure).
-  Checked against loop versions, long-memory signals of known exponent, the logistic map and white
-  noise. Surrogate test, 100 signals per case: 1-9% on linear and distorted linear signals;
-  asymmetric alpha waveform 100% (irreversibility); weak long-memory modulation, 3 min: exponent
-  8/10/37% and CV 16/21/95% (theta/alpha/beta).
-- DONE, every measure: flat channels get NaN surrogates (ranks of equal values made a ramp under
-  'gaussphase'); surrogate p is NaN when the value or a surrogate is NaN (it was the smallest
-  possible p). ascent_plot has 'valueLabel' (colorbars always said "Entropy").
-- RELEASE NOTE: with surrogates, p can now be NaN where 2.3 gave a value (undefined entropy in
-  at least one surrogate).
+## Status 2026-12-15 (version 2.4: IC scalp maps only)
 - DONE: IC scalp maps, all measures. They were icawinv * values, which changes with the arbitrary
   sign of each IC. Now ic_scalp_average: average of the IC values weighted by |icawinv| (columns at
   unit RMS); the aperiodic offset first includes the IC's scale. On the sample dataset, Spearman
@@ -20,25 +9,9 @@
 - RELEASE NOTE: the IC maps of Figs. 3 and 5 of the paper (RCMFE, exponent, offset) should not be
   interpreted: maxima "posterior", "right posterior" and "right lateral" came from the IC signs.
   IC values, clusters, dipoles and the group results (channels) are not affected.
-- DONE: settings windows of the two new measures checked (values, wrong entries, Cancel, history).
-- DONE, before release: ties of quantized data broken at random in the Gaussian transform of
-  'gaussphase' (broken in time order they made rising steps: 67-100% false positives for
-  irreversibility on linear signals rounded to 0.5 uV, now 0-8%); missing samples (NaN) are breaks
-  for EnvDFA and Irreversibility (filled in, a 10-s gap raised the ordinal index from .005 to .11);
-  EnvDFA fits bands below 1.3 Hz up to 40/f_low s, warns when a band gets no exponent, and its
-  help states the filter leakage (13-30 Hz keeps 27% at 10 Hz); numeric boundary events (-99);
-  EnvDFA curves drawn for one signal.
-- DONE: Attractor (delay-embedding clouds after Eagleman et al. 2018, 2019): figure of the
-  signals with the lowest, median and highest ratio, each beside a 'gaussphase' surrogate, side-on
-  to the diagonal; map of the covariance axis ratio at 4 and 25 ms (compute_Attractor,
-  plot_Attractor). The ratio is fixed by the autocorrelation at tau and 2 tau: its surrogate test
-  is uninformative (differences ~5e-6 on .044 at 4 ms gave p <= .05 in 14 of 64 sample channels),
-  so ascent_compute warns. Sample data: 4 ms .024-.132, posterior flattest, T8 roundest.
-- TODO: SampEn and FuzzEn return 0 for a flat channel (not NaN), so its surrogate p is 1 or NaN.
-- TODO: tracked helper scripts (ascent_group_analysis, make_revision_figures, save_figs_high_res,
-  validate_specparam_port) contain local paths.
-- TODO: validate EnvDFA on continuous resting data of 5 min per condition (ds004148, test-retest).
-- NEXT measures: LZ76 and permutation entropy, then attractor figure, distance to criticality, RQA.
+- NEXT, 2.5 (branch v2.5, more tests first): EnvDFA, Irreversibility, Attractor plots, and the
+  surrogate fixes (flat channels, NaN p, ties of quantized data), numeric boundary events (-99),
+  'valueLabel' in ascent_plot.
 
 ## Status 2026-12-09 (branch v2.3, not released)
 - DONE: cluster display. The heatmap is no longer drawn over: each cluster is marked in the

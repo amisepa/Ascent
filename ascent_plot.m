@@ -38,7 +38,6 @@ function ascent_plot(entropyData, chanlocs, entropyType, scales, varargin)
 %                        approx = true marks the labels as approximate (~).
 %       'scaleUnit',     '' (default; scales are scale factors) or 'ms' (scales are
 %                        time scales in ms, from ascent_compute's 'timescales')
-%       'valueLabel',    label of the values on colorbars and axes (default 'Entropy')
 %   Aperiodic positional (entropyType contains 'aperiodic'):
 %       varargin{1} = offset        [sig x 1] or [sig x nTimes]
 %       varargin{2} = freqs         [1 x freq]
@@ -60,7 +59,6 @@ opt.alphaPower    = [];
 opt.fontSize      = 9;
 opt.scaleFreq     = [];
 opt.scaleUnit     = '';
-opt.valueLabel    = 'Entropy';
 rmIdx             = [];
 for vi = 1:(numel(varargin)-1)
     if ischar(varargin{vi}) || isstring(varargin{vi})
@@ -92,9 +90,6 @@ for vi = 1:(numel(varargin)-1)
             case 'scaleunit'
                 opt.scaleUnit = char(varargin{vi+1});
                 rmIdx         = [rmIdx vi vi+1]; %#ok<AGROW>
-            case 'valuelabel'
-                opt.valueLabel = char(varargin{vi+1});
-                rmIdx          = [rmIdx vi vi+1]; %#ok<AGROW>
         end
     end
 end

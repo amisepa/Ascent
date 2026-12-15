@@ -17,9 +17,6 @@ Uniscale measures:
 - Extrema-segmented entropy (ExSEnt; Kamali et al., 2026), on the durations and amplitudes of the signal's extrema segments
 - Fractal dimension, box-counting (FracDim; Esteller et al., 2001)
 - Higuchi fractal dimension (HigFracDim; Higuchi, 1988)
-- Detrended fluctuation analysis of band-limited amplitude envelopes (EnvDFA; Linkenkaer-Hansen et al., 2001; Hardstone et al., 2012), with the coefficient of variation of the envelope
-- Time irreversibility (Irreversibility; ordinal patterns, Zanin et al., 2020, and skewness of the increments)
-- Attractor plots: delay-embedding clouds of each signal beside a surrogate (Attractor; after Eagleman et al., 2018, 2019), with the axis ratio of their covariance ellipsoid
 - Aperiodic exponent and offset of the power spectrum (specparam algorithm; Donoghue et al., 2020), static or time-resolved (SPRiNT; Wilson et al., 2022)
 
 Multiscale measures:
@@ -88,44 +85,6 @@ EEG.ascent.SampEn.data                               % one value per channel
 ```
 
 Parameters can be tuned with name-value pairs, for example `'tau', 1, 'm', 2, 'r', 0.15` for the entropy measures, or `'chanlist', {'Fz' 'Cz' 'Pz'}` to select channels.
-
-### Temporal structure beyond the spectrum
-
-```matlab
-% Long-range temporal correlations of theta, alpha and beta amplitude (continuous data, 2 min or more)
-EEG = ascent_compute(EEG, 'measure', 'EnvDFA', 'dfabands', [4 8; 8 13; 13 30], 'surrogates', 19);
-EEG.ascent.EnvDFA.data.exponent                      % channels x bands
-EEG.ascent.EnvDFA.data.cv                            % SD/mean of the envelope
-
-% How different the signal looks when played backwards
-EEG = ascent_compute(EEG, 'measure', 'Irreversibility', 'irrevlags', [4 20 40], 'surrogates', 19);
-EEG.ascent.Irreversibility.data.ordinal              % channels x lags (ms)
-EEG.ascent.Irreversibility.data.moment
-```
-
-EnvDFA describes how the amplitude of a rhythm fluctuates over seconds to tens of seconds: an exponent of 0.5 means uncorrelated fluctuations, 0.5 to 1 long-range temporal correlations. These are compatible with critical dynamics but do not demonstrate them. The exponent is fitted from 16 cycles of the band's lowest frequency to 30 s or 10% of the data, whichever is less, and is NaN, with a warning, for the bands left with fewer than 4 window lengths (theta on the 75-s sample dataset): a band needs about 320/f s of continuous data. The band-pass filters are short (two cycles of the lowest frequency, as published), so neighbouring frequencies leak in: in eyes-closed data the beta envelope can follow alpha. The fluctuation curves are plotted with the range fitted: check that they are straight over it. Irreversibility is zero in theory for any stationary linear Gaussian signal, whatever its spectrum, but an estimate is always above zero, and blinks, heartbeats and muscle bursts are irreversible too.
-
-Both measures should be compared with surrogates rather than with 0.5 or 0, and between recordings of equal length. On simulated linear signals (1/f with an alpha peak, 256 Hz), the alpha exponent averaged .56 at 2 min and .54 at 10 min, with a between-signal SD of .060 at 2 min, .036 at 5 min and .015 at 10 min, and the ordinal index at 20 ms went from .015 at 1 min to .005 at 5 min. With 19 surrogates, 1 to 9% of linear signals had p <= .05 (100 signals per case). The surrogate test detected an asymmetric alpha waveform in all 1-min signals, but a weak long-memory modulation of the amplitude in only 10% of 3-min signals with the alpha exponent: a single short recording has little power. Neither measure crosses boundary events, epoch limits or missing samples. Their settings are in Hz, s and ms; between 256 and 512 Hz the same signals gave close values, except the ordinal index at 4 ms, which was lower at 512 Hz.
-
-### Attractor plots (delay embedding)
-
-```matlab
-% Clouds of x(t), x(t+tau), x(t+2 tau) at 4 and 25 ms, and the axis ratio of each cloud
-EEG = ascent_compute(EEG, 'measure', 'Attractor', 'attractordelays', [4 25]);
-EEG.ascent.Attractor.data.ratio                      % channels x delays
-
-% Any signals, e.g. the same channel in two conditions (rotate the clouds with the mouse)
-oz = @(E) E.data(strcmp({E.chanlocs.labels}, 'Oz'), :);
-plot_Attractor({oz(EEG_closed), oz(EEG_open)}, EEG.srate, 'Labels', {'Oz, eyes closed', 'Oz, eyes open'});
-```
-
-Plotting a signal against delayed copies of itself draws a cloud whose shape changes with the brain state. Eagleman et al. (2018, 2019) summarized it by the ratio of the shortest to the longest axis of an ellipsoid around it, which fell at loss of consciousness under anaesthesia. ASCENT draws the clouds of the signals with the lowest, median and highest ratio, each beside a surrogate with the same power spectrum, and maps the ratio of the covariance ellipsoid (the enclosing ellipsoid of the papers rests on a few extreme points).
-
-The covariance of the cloud is fixed by the autocorrelation of the signal at tau and 2 tau, so the ratio is a description of the power spectrum, not evidence of chaos or of an attractor. At 4 ms the cloud is flat when slow activity dominates and rounder with fast activity, including muscle; at 25 ms (a quarter of an alpha cycle) alpha draws loops. On 40 eyes-closed and eyes-open recordings (enclosing ellipsoid, 4 ms, 8 channels), the ratio separated the two conditions only through the spectrum: their surrogates differed as much, and data minus surrogates did not differ between conditions (dz = -.03). The surrogate test is therefore not informative for this measure (ASCENT warns), and the clouds are best read as a picture of the dynamics. Whatever a cloud shares with its surrogate comes from the spectrum. Its sign and scale do not matter for independent components (the cloud turns over, the ratio is unchanged).
-
-Sample dataset: flattest clouds over posterior sites (alpha), roundest over temporal sites (T8, FC5).
-
-<img alt="Attractor clouds" src="img/fig_attractor_clouds.png" width="85%" />
 
 ### Aperiodic activity (1/f)
 
@@ -236,26 +195,20 @@ Power spectral density, raw (first) and after removing the aperiodic component (
 - Costa, M., Goldberger, A. L., & Peng, C.-K. (2002). Multiscale entropy analysis of complex physiologic time series. *Physical Review Letters*, 89, 068102.
 - Courtiol, J., Perdikis, D., Petkoski, S., Müller, V., Huys, R., Sleimen-Malkoun, R., & Jirsa, V. K. (2016). The multiscale entropy: Guidelines for use and interpretation in brain signal analysis. *Journal of Neuroscience Methods*, 273, 175-190.
 - Delorme, A., & Makeig, S. (2004). EEGLAB: An open source toolbox for analysis of single-trial EEG dynamics including independent component analysis. *Journal of Neuroscience Methods*, 134, 9-21.
-- Diachenko, M., Sharma, A., Smit, D. J. A., Mansvelder, H. D., Bruining, H., de Geus, E., Avramiea, A.-E., & Linkenkaer-Hansen, K. (2024). Functional excitation-inhibition ratio indicates near-critical oscillations across frequencies. *Imaging Neuroscience*, 2, imag-2-00318. https://doi.org/10.1162/imag_a_00318
 - Donoghue, T., Haller, M., Peterson, E. J., et al. (2020). Parameterizing neural power spectra into periodic and aperiodic components. *Nature Neuroscience*, 23, 1655-1665.
-- Eagleman, S. L., Vaughn, D. A., Drover, D. R., Drover, C. M., Cohen, M. S., Ouellette, N. T., & MacIver, M. B. (2018). Do complexity measures of frontal EEG distinguish loss of consciousness in geriatric patients under anesthesia? *Frontiers in Neuroscience*, 12, 645. https://doi.org/10.3389/fnins.2018.00645
-- Eagleman, S. L., Chander, D., Reynolds, C., Ouellette, N. T., & MacIver, M. B. (2019). Nonlinear dynamics captures brain states at different levels of consciousness in patients anesthetized with propofol. *PLoS ONE*, 14(10), e0223921. https://doi.org/10.1371/journal.pone.0223921
 - Esteller, R., Vachtsevanos, G., Echauz, J., & Litt, B. (2001). A comparison of waveform fractal dimension algorithms. *IEEE Transactions on Circuits and Systems I*, 48, 177-183.
 - Flood, M. W., & Grimm, B. (2021). EntropyHub: An open-source toolkit for entropic time series analysis. *PLoS ONE*, 16, e0259448.
 - Grandy, T. H., Garrett, D. D., Schmiedek, F., & Werkle-Bergner, M. (2016). On the estimation of brain signal entropy from sparse neuroimaging data. *Scientific Reports*, 6, 23073.
-- Hardstone, R., Poil, S.-S., Schiavone, G., et al. (2012). Detrended fluctuation analysis: A scale-free view on neuronal oscillations. *Frontiers in Physiology*, 3, 450.
 - Higuchi, T. (1988). Approach to an irregular time series on the basis of the fractal theory. *Physica D*, 31, 277-283.
 - Kamali, S., Baroni, F., & Varona, P. (2026). ExSEnt: Extrema-segmented entropy analysis of time series. *Nonlinear Dynamics*, 114, 980.
 - Kloosterman, N. A., Kosciessa, J. Q., Lindenberger, U., Fahrenfort, J. J., & Garrett, D. D. (2020). Boosts in brain signal variability track liberal shifts in decision bias. *eLife*, 9, e54201.
 - Kosciessa, J. Q., Kloosterman, N. A., & Garrett, D. D. (2020). Standard multiscale entropy reflects neural dynamics at mismatched temporal scales: What's signal irregularity got to do with it? *PLoS Computational Biology*, 16, e1007885.
-- Linkenkaer-Hansen, K., Nikouline, V. V., Palva, J. M., & Ilmoniemi, R. J. (2001). Long-range temporal correlations and scaling behavior in human brain oscillations. *Journal of Neuroscience*, 21, 1370-1377.
 - Prichard, D., & Theiler, J. (1994). Generating surrogate data for time series with several simultaneously measured variables. *Physical Review Letters*, 73, 951-954.
 - Richman, J. S., & Moorman, J. R. (2000). Physiological time-series analysis using approximate entropy and sample entropy. *American Journal of Physiology - Heart and Circulatory Physiology*, 278, H2039-H2049.
 - Schreiber, T., & Schmitz, A. (1996). Improved surrogate data for nonlinearity tests. *Physical Review Letters*, 77, 635-638.
 - Theiler, J., Eubank, S., Longtin, A., Galdrikian, B., & Farmer, J. D. (1992). Testing for nonlinearity in time series: The method of surrogate data. *Physica D*, 58, 77-94.
 - Wilson, L. E., da Silva Castanheira, J., & Baillet, S. (2022). Time-resolved parameterization of aperiodic and periodic brain activity. *eLife*, 11, e77348.
 - Wu, S.-D., Wu, C.-W., Lin, S.-G., Wang, C.-C., & Lee, K.-Y. (2013). Time series analysis using composite multiscale entropy. *Entropy*, 15, 1069-1084.
-- Zanin, M., Güntekin, B., Aktürk, T., Hanoğlu, L., & Papo, D. (2020). Time irreversibility of resting-state activity in the healthy brain and pathology. *Frontiers in Physiology*, 10, 1619.
 
 ## Author and license
 

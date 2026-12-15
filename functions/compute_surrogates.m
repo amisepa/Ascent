@@ -53,7 +53,7 @@ function [S, info] = compute_surrogates(X, varargin)
 % surrogate_segment, as ascent_compute does.
 %
 % Missing samples are filled by linear interpolation; channels with no
-% finite samples, and flat channels, give NaN surrogates.
+% finite samples give NaN surrogates.
 %
 % References:
 %   Theiler, J., Eubank, S., Longtin, A., Galdrikian, B., & Farmer, J. D. (1992).
@@ -92,7 +92,6 @@ for c = find(any(~isfinite(X), 2) & ~dead).'
     x = X(c,:); x(~isfinite(x)) = NaN;
     X(c,:) = fillmissing(x, 'linear', 'EndValues', 'nearest');
 end
-dead = dead | max(X, [], 2) == min(X, [], 2);   % flat: ranks would turn it into a ramp
 X(dead,:) = 0;
 if strcmp(method, 'gaussphase')
     X = gaussianize(X);
@@ -141,18 +140,9 @@ S(dead,:,:) = NaN;
 end
 
 function G = gaussianize(X)
-% Rank-based inverse normal transform of each row. Ties (quantized data) are
-% broken at random, with a fixed seed: broken in time order, each run of equal
-% values would become a rising ramp, which measures of temporal structure (e.g.
-% irreversibility) detect, while the surrogates have no such ramps
+% Rank-based inverse normal transform of each row (ties broken by order)
 [nCh, nS] = size(X);
-rs = RandStream('mt19937ar', 'Seed', 1);
-ord = zeros(nCh, nS);
-for c = 1:nCh
-    q = randperm(rs, nS);
-    [~, o] = sort(X(c, q));
-    ord(c,:) = q(o);
-end
+[~, ord] = sort(X, 2);
 R = zeros(nCh, nS);
 R(sub2ind([nCh nS], repmat((1:nCh).', 1, nS), ord)) = repmat(1:nS, nCh, 1);
 G = sqrt(2) * erfinv(2 * (R - .5) / nS - 1);
