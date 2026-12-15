@@ -7,6 +7,7 @@ function [measType, chanlist, tau, m, coarseType, nScales, extraParams, n, vis, 
 %   GUI #1 (always)     : measure, data domain, channels, vis/progress/parallel
 %   GUI #2a (entropy)   : tau, m  (SampEn, ExSEnt, FracDim, HigFracDim)
 %   GUI #2b (MS/fuzzy)  : tau, m, coarse-graining, scale factors, fuzzy power
+%   GUI #2d (EnvDFA, Irreversibility) : frequency bands, or lags in ms
 %   GUI #2c (Aperiodic) : PSD settings, aperiodic fitting, correction toggle,
 %                         time-resolved toggle
 %
@@ -19,7 +20,8 @@ function [measType, chanlist, tau, m, coarseType, nScales, extraParams, n, vis, 
 %   m             - embedding dimension
 %   coarseType    - coarse-graining method string (multiscale only, else [])
 %   nScales       - number of scale factors      (multiscale only, else [])
-%   extraParams   - struct of aperiodic settings (Aperiodic only, else [])
+%   extraParams   - struct of aperiodic settings (Aperiodic), .dfaBands (EnvDFA),
+%                   .irrevLags (Irreversibility), else []
 %   n             - fuzzy power                  (fuzzy measures only, else [])
 %   vis           - logical, visualize outputs
 %   parallelComp  - logical, use parallel computing
@@ -45,7 +47,7 @@ end
 % GUI #1 - all measures
 % ---------------------------
 meas = {'Aperiodic' 'SampEn' 'FuzzEn' 'ExSEnt' 'FracDim' 'HigFracDim' ...
-        'MSE' 'mMSE' 'MFE' 'RCMFE' 'mvFuzzEn' 'RCmvMFE'};
+        'EnvDFA' 'Irreversibility' 'MSE' 'mMSE' 'MFE' 'RCMFE' 'mvFuzzEn' 'RCmvMFE'};
 
 domains = {'Scalp channels' 'ICA components'};
 
@@ -82,7 +84,7 @@ uilist = {
     {}
 
     {'style' 'text'      'string' 'Measure to compute:'        'fontweight' 'bold'}   % 1
-    {'style' 'popupmenu' 'string' meas 'value' 10}                                    % 2 (default 10 = RCMFE)
+    {'style' 'popupmenu' 'string' meas 'value' find(strcmp(meas,'RCMFE'))}            % 2 (default RCMFE)
 
     {'style' 'text'      'string' 'Data to use:'               'fontweight' 'bold'}   % 3
     {'style' 'popupmenu' 'string' domains 'value' 1 'callback' domainCallback}        % 4
@@ -223,6 +225,30 @@ if any(strcmpi(measType, {'SampEn', 'ExSEnt'}))
 end
 
 coarseType = []; nScales = []; n = []; extraParams = [];
+
+% ---------------------------
+% GUI #2d - EnvDFA and Irreversibility
+% ---------------------------
+if any(strcmpi(measType, {'EnvDFA', 'Irreversibility'}))
+    isDFA = strcmpi(measType, 'EnvDFA');
+    if isDFA, lab = 'Frequency bands (Hz), separated by semicolons:'; def = '4 8; 8 13; 13 30';
+    else,     lab = 'Time lags (ms):';                                def = '4 20 40';
+    end
+    while true
+        param_t = inputgui({[0.6 0.4]}, {{'style' 'text' 'string' lab 'fontweight' 'bold'} ...
+            {'style' 'edit' 'string' def}}, 'pophelp(''ascent_compute'')', 'Ascent EEGLAB plugin', EEG);
+        if isempty(param_t)
+            measType = [];
+            return;
+        end
+        v = str2num(param_t{1}); %#ok<ST2NM>
+        if ~isempty(v) && (~isDFA || size(v,2) == 2), break; end
+        def = param_t{1};
+        uiwait(errordlg('Enter numbers only, e.g. 8 13 (bands: two per row, rows separated by ;).', 'ASCENT'));
+    end
+    if isDFA, extraParams.dfaBands = v; else, extraParams.irrevLags = v(:).'; end
+    return;
+end
 
 % ---------------------------
 % GUI #2c - Aperiodic parameters (no tau/m needed)

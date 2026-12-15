@@ -11,8 +11,8 @@ function ascent_plot_multiscale(entropyData, chanlocs, entropyType, scales, opt)
 %   multiscale + one signal   : single curve
 %   uniscale   + one signal   : scalar bar
 %
-% In ICA mode, topos are the cluster-mean entropy back-projected to the scalp
-% through icawinv, and chanlocs are the channels the decomposition ran on.
+% In ICA mode, topos are the average of the IC values (over the cluster's scales)
+% weighted by the IC scalp maps (see ic_scalp_average), and chanlocs are the channels the decomposition ran on.
 %
 % Copyright (C) 2021-2026 Cedric Cannard. ASCENT EEGLAB plugin, GNU GPL v3 or later (see LICENSE).
 
@@ -34,6 +34,8 @@ scUnit = ''; if isfield(opt,'scaleUnit'), scUnit = opt.scaleUnit; end   % 'ms': 
 xbase = ifelse(strcmp(scUnit, 'ms'), 'Time scale, ms', 'Scale');
 xlab = ifelse(isempty(sfq), xbase, ifelse(isempty(sfq) || ~sfq.approx, ...
     [xbase ' (frequencies kept, Hz)'], [xbase ' (approx. upper frequency, Hz)']));
+
+vlab = 'Entropy'; if isfield(opt,'valueLabel') && ~isempty(opt.valueLabel), vlab = opt.valueLabel; end
 
 isTimeResolved = ndims(entropyData)==3;
 if isTimeResolved
@@ -109,7 +111,7 @@ if multiscale && multiChan
     set(ax_heat,'TickDir','out','Box','off');   % box ticks would poke into the title
     ax_heat.TickLabelInterpreter='none';
     colormap(ax_heat,'parula');
-    ch=colorbar(ax_heat); ch.Label.String='Entropy';
+    ch=colorbar(ax_heat); ch.Label.String=vlab;
     xlabel(ax_heat,ifelse(isempty(sfq),ifelse(strcmp(scUnit,'ms'),'Time scale, ms','Scales'),xlab));
     hasXYZ = isfield(chanlocs,'X') && any(arrayfun(@(c) ~isempty(c.X), chanlocs));
     ylabel(ax_heat,ifelse(isICA,'ICs',ifelse(hasXYZ,'EEG channels','Signals')));
@@ -207,7 +209,7 @@ if multiscale && multiChan
         % Panel titles: short in the compact layouts; two lines in the narrow
         % IC curve and topo panels
         if compact && isICA
-            topoTitle = {'Back-projected', ['scales ' scRange]};
+            topoTitle = {'IC average on scalp', ['scales ' scRange]};
             if usedCluster
                 curveTitle = {'Cluster mean', sprintf('(%d ICs)', nCh_k)};
             else
@@ -242,7 +244,7 @@ if multiscale && multiChan
                      'MarkerSize', 2.5*lw, 'MarkerFaceColor', 'k', 'MarkerEdgeColor', 'none');
             end
             xlim(ax_bar, [0 nChan+1]);
-            xlabel(ax_bar,'IC'); ylabel(ax_bar,'Entropy'); box(ax_bar,'on');
+            xlabel(ax_bar,'IC'); ylabel(ax_bar,vlab); box(ax_bar,'on');
             if usedCluster
                 barTitle = sprintf('%d ICs x %d scales, peak %s sc %s', nCh_k, nSc_k, sigName, scLabel_k);
             else
@@ -260,9 +262,9 @@ if multiscale && multiChan
             title(ax_bar, barTitle, 'Interpreter','none');
         end
 
-        % Topo: channel entropy, or for ICs the cluster mean back-projected
-        % to the scalp through icawinv
-        if isICA, tv = icawinv * topo_vals_k; else, tv = topo_vals_k; end
+        % Topo: channel entropy, or for ICs the average of all ICs weighted by
+        % their scalp maps
+        if isICA, tv = ic_scalp_average(topo_vals_k, icawinv); else, tv = topo_vals_k; end
         plot_topo(ax_topo, tv, chanlocs, max(7, round(7*lw)));
         title(ax_topo, topoTitle, 'Interpreter','none');
 
@@ -287,7 +289,7 @@ if multiscale && multiChan
         plot(ax_curve, xvals, curve_k, 'LineWidth', 2*lw, 'Color', clrCluster{k});
         curveAx(end+1) = ax_curve; %#ok<AGROW>
         xlim(ax_curve,[xvals(1) xvals(end)]);
-        xlabel(ax_curve,xlab); ylabel(ax_curve,'Entropy');
+        xlabel(ax_curve,xlab); ylabel(ax_curve,vlab);
         set_freq_ticks(ax_curve, xvals, scales, sfq, fs);
         title(ax_curve, curveTitle, 'Interpreter','none');
     end
@@ -325,10 +327,10 @@ elseif ~multiscale && multiChan
              'HorizontalAlignment','center','VerticalAlignment','middle','FontWeight','bold');
     else
         if isICA
-            bp_vals=icawinv*vals(:); finBP=bp_vals(isfinite(bp_vals));
+            bp_vals=ic_scalp_average(vals, icawinv); finBP=bp_vals(isfinite(bp_vals));
             axes(ax_uni); ascent_topo(bp_vals,chanlocs,'emarker',{'.','k',15,1},'electrodes','labels'); %#ok<LAXES>
             if min(finBP)<max(finBP), clim(ax_uni,[min(finBP)*0.95 max(finBP)*1.05]); end
-            title(ax_uni,[entropyType ' (back-projected)'],'Interpreter','none');
+            title(ax_uni,{entropyType, 'average of the ICs, weighted by their scalp maps'},'Interpreter','none');
         else
             axes(ax_uni); ascent_topo(vals,chanlocs,'emarker',{'.','k',15,1},'electrodes','labels'); %#ok<LAXES>
             if min(finiteVals)<max(finiteVals)
@@ -338,7 +340,7 @@ elseif ~multiscale && multiChan
         end
         colormap(hFig3,parula);
         c=colorbar(ax_uni);
-        c.Label.String='Entropy'; c.Label.FontSize=fs+2; c.Label.FontWeight='bold';
+        c.Label.String=vlab; c.Label.FontSize=fs+2; c.Label.FontWeight='bold';
     end
     set(findall(hFig3,'type','axes'),'FontSize',fs+1,'FontWeight','bold');
 
@@ -356,7 +358,7 @@ elseif multiscale && ~multiChan
     ax_s=axes(hFig4);
     xvals = ifelse(isnumeric(scales), scales, 2:numel(scales)+1);   % cell labels: mMSE, scales 2..S
     plot(ax_s,xvals,entropyData,'LineWidth',2*lw);
-    xlabel(ax_s,xlab); ylabel(ax_s,'Entropy');
+    xlabel(ax_s,xlab); ylabel(ax_s,vlab);
     title(ax_s,entropyType,'Interpreter','none');
     axis(ax_s,'tight');
     set(findall(hFig4,'type','axes'),'FontSize',fs+1,'FontWeight','bold');
@@ -376,7 +378,7 @@ elseif ~multiscale && ~multiChan
     else
         bar(ax_sc,1,val,0.4,'FaceColor',[0.18 0.45 0.87],'EdgeColor','none');
         set(ax_sc,'XTick',1,'XTickLabel',{entropyType},'TickDir','out','TickLabelInterpreter','none');
-        ylabel(ax_sc,'Entropy');
+        ylabel(ax_sc,vlab);
         title(ax_sc,sprintf('%s = %.4f',entropyType,val),'Interpreter','none','FontSize',13,'FontWeight','bold');
         ylim(ax_sc,[min(0,val*1.2) max(0,val*1.2)]);
         box(ax_sc,'on');

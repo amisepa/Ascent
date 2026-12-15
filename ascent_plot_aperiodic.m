@@ -52,7 +52,7 @@ ax1=subplot(4,2,1);
 finE=exponent_in(isfinite(exponent_in));
 if ~isempty(finE)
     if isICA
-        bp_exp=icawinv*exponent_in(:);
+        bp_exp=ic_scalp_average(exponent_in, icawinv);
         axes(ax1); ascent_topo(bp_exp,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
         finBP=bp_exp(isfinite(bp_exp));
         if min(finBP)<max(finBP), clim(ax1,[min(finBP) max(finBP)]); end
@@ -63,7 +63,7 @@ if ~isempty(finE)
     c1=colorbar(ax1,'Location','eastoutside');
     c1.Label.String='Exponent'; c1.Label.FontSize=fsAx-1; c1.TickDirection='out';
 end
-title(ax1,ifelse(isICA,'Exponent (back-projected)','Aperiodic Exponent'),...
+title(ax1,ifelse(isICA,'Exponent (IC average, map-weighted)','Aperiodic Exponent'),...
       'FontSize',fsTtl,'FontWeight','bold');
 
 ax2=subplot(4,2,2);
@@ -71,7 +71,9 @@ if ~isempty(offset_in)
     finO=offset_in(isfinite(offset_in));
     if ~isempty(finO)
         if isICA
-            bp_off=icawinv*offset_in(:);
+            % An IC's offset (log10 power) includes its arbitrary scale: express it
+            % as the mean power over channels, 10^offset * mean(icawinv.^2), first
+            bp_off=ic_scalp_average(offset_in(:) + log10(mean(icawinv.^2,1)).', icawinv);
             axes(ax2); ascent_topo(bp_off,chanlocs,'emarker',{'.','k',7,1},'electrodes','on'); %#ok<LAXES>
             finBO=bp_off(isfinite(bp_off));
             if min(finBO)<max(finBO), clim(ax2,[min(finBO) max(finBO)]); end
@@ -83,7 +85,7 @@ if ~isempty(offset_in)
         c2.Label.String='Offset'; c2.Label.FontSize=fsAx-1; c2.TickDirection='out';
     end
 end
-title(ax2,ifelse(isICA,'Offset (back-projected)','Aperiodic Offset'),...
+title(ax2,ifelse(isICA,'Offset (IC average, map-weighted)','Aperiodic Offset'),...
       'FontSize',fsTtl,'FontWeight','bold');
 
 ax4=subplot(4,2,[3 4]); hold(ax4,'on');

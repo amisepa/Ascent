@@ -18,7 +18,7 @@ function [p, EEG] = ascent_get_params(EEG, varargin)
 %
 %   General:
 %     p.measure       'RCMFE' | 'SampEn' | 'FuzzEn' | 'ExSEnt' | 'FracDim' |
-%                     'HigFracDim' | 'Aperiodic' | 'MSE' | 'mMSE' |
+%                     'HigFracDim' | 'EnvDFA' | 'Irreversibility' | 'Aperiodic' | 'MSE' | 'mMSE' |
 %                     'MFE' | 'RCMFE' | 'RCmvMFE'             (default: 'RCMFE')
 %     p.domain        'channel' (scalp channels) | 'ica'     (default: 'channel')
 %                     'ica' runs the measure on EEG.icaact; the channel
@@ -56,6 +56,11 @@ function [p, EEG] = ascent_get_params(EEG, varargin)
 %
 %   HigFracDim:
 %     p.kmax           largest Higuchi interval in samples   (default: 16)
+%
+%   EnvDFA, Irreversibility:
+%     p.dfaBands       [bands x 2] Hz                         (default: [4 8; 8 13; 13 30])
+%     p.dfaFitRange    [min max] window length fitted, s      (default: [] = per band)
+%     p.irrevLags      lags in ms                             (default: [4 20 40])
 %
 %   Sampling rate:
 %     p.timebase       rate (Hz) at which tau, Higuchi intervals and scales are
@@ -101,6 +106,9 @@ p.coarsing         = [];
 p.num_scales       = [];
 p.timescales       = [];
 p.kmax             = [];
+p.dfaBands         = [];
+p.dfaFitRange      = [];
+p.irrevLags        = [];
 p.timebase         = [];
 p.IncludeScale1    = [];
 p.zNorm            = [];
@@ -156,6 +164,10 @@ if isempty(varargin) || (numel(varargin) == 1 && isempty(varargin{1}))
         p = [];     % signal abort to caller
         return
     end
+
+    % Settings of EnvDFA and Irreversibility
+    if isstruct(extraParams) && isfield(extraParams, 'dfaBands'),  p.dfaBands  = extraParams.dfaBands;  end
+    if isstruct(extraParams) && isfield(extraParams, 'irrevLags'), p.irrevLags = extraParams.irrevLags; end
 
     % Unpack aperiodic GUI struct
     if strcmpi(p.measure, 'Aperiodic') && isstruct(extraParams)
@@ -219,6 +231,9 @@ else
                 p.timescales = double(val);
             case 'kmax',             p.kmax             = double(val);
             case 'timebase',         p.timebase         = double(val);
+            case 'dfabands',         p.dfaBands         = double(val);
+            case 'dfafitrange',      p.dfaFitRange      = double(val);
+            case 'irrevlags',        p.irrevLags        = double(val);
             case 'includescale1',    p.IncludeScale1    = logical(val);
             case 'znorm',            p.zNorm            = double(val);
             case 'filter_mode',      p.filter_mode      = val;
@@ -401,6 +416,22 @@ if strcmpi(p.measure, 'HigFracDim')
     end
 elseif ~isempty(p.kmax)
     warning('kmax applies to HigFracDim only; ignored for %s.', p.measure);
+end
+
+% Envelope DFA and time irreversibility
+if strcmpi(p.measure, 'EnvDFA')
+    if isempty(p.dfaBands), p.dfaBands = [4 8; 8 13; 13 30]; end
+    if size(p.dfaBands,2) ~= 2 || ~all(isfinite(p.dfaBands(:))) || any(p.dfaBands(:,1) <= 0) || any(diff(p.dfaBands,1,2) <= 0)
+        error('dfabands must have one [low high] row in Hz per band, e.g. [4 8; 8 13].');
+    end
+    if ~isempty(p.dfaFitRange) && ~(numel(p.dfaFitRange) == 2 && p.dfaFitRange(1) > 0 && diff(p.dfaFitRange(:)) > 0)
+        error('dfafitrange must be [min max] in seconds, e.g. [2 20].');
+    end
+elseif strcmpi(p.measure, 'Irreversibility')
+    if isempty(p.irrevLags), p.irrevLags = [4 20 40]; end
+    if ~isvector(p.irrevLags) || ~all(isfinite(p.irrevLags) & p.irrevLags > 0)
+        error('irrevlags must be one or more positive lags in ms, e.g. [4 20 40].');
+    end
 end
 
 % ExSEnt segments the signal at its extrema and has no time lag
