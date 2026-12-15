@@ -85,6 +85,17 @@ EEG = ascent_compute(EEG, 'measure', 'ExSEnt', 'r', .15);
 
 EEG = ascent_compute(EEG, 'measure', 'HigFracDim');  % 'HigFracDim' = Higushi version; 'FracDim' = box-counting version
 
+%% Detrended fluctuation analysis of amplitude envelopes (EnvDFA)
+% Long-range temporal correlations of theta, alpha and beta amplitude. The sample
+% dataset (75 s) is too short for theta (NaN): use 2 min or more, better 5 min.
+
+EEG = ascent_compute(EEG, 'measure', 'EnvDFA', 'dfabands', [4 8; 8 13; 13 30]);
+
+%% Time irreversibility
+% Forward vs backward ordinal patterns, at 4, 20 and 40 ms, against surrogates
+
+EEG = ascent_compute(EEG, 'measure', 'Irreversibility', 'irrevlags', [4 20 40], 'surrogates', 19);
+
 %% Aperiodic exponent (i.e. slope) and offset
 
 % normal mode
@@ -177,8 +188,8 @@ EEG = ascent_compute(EEG, 'measure', 'RCmvMFE', 'chanlist', 'Fpz Fz Cz Pz Iz Oz 
 %
 % Pass 'domain','ica' to run on EEG.icaact instead of EEG.data. Everything else
 % is identical: results land in EEG.ascent.<measure> (with .domain = 'ica' and
-% the mixing matrix alongside), and topographies are back-projected to the scalp
-% via EEG.icawinv. The channel selection does not apply -- all ICs are used.
+% the mixing matrix alongside), and topographies show the average of the IC values
+% weighted by the IC scalp maps (EEG.icawinv). The channel selection does not apply -- all ICs are used.
 
 % % Compute ICA with Picard algorithm and effective rank reduction (if not
 % % already done)
@@ -194,10 +205,10 @@ EEG = ascent_compute(EEG, 'measure', 'RCMFE', 'domain', 'ica', ...
 % Outputs, now saved rather than only drawn:
 % EEG.ascent.RCMFE.data     % [ICs x scales]
 % EEG.ascent.RCMFE.domain   % 'ica'
-% EEG.ascent.RCMFE.icawinv  % mixing matrix used for the back-projected topos
+% EEG.ascent.RCMFE.icawinv  % mixing matrix used for the topos
 
 %% Run DIPFIT on ICA components, to examine dipole sources on the
-% back-projected entropy topography.
+% entropy topography.
 %
 % Prerequisites: EEGLAB open, ICA already run on EEG (EEG.icaweights etc.)
 % Once EEG.dipfit exists, ascent_compute forwards it to the plots automatically

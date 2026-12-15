@@ -17,6 +17,8 @@ Uniscale measures:
 - Extrema-segmented entropy (ExSEnt; Kamali et al., 2026), on the durations and amplitudes of the signal's extrema segments
 - Fractal dimension, box-counting (FracDim; Esteller et al., 2001)
 - Higuchi fractal dimension (HigFracDim; Higuchi, 1988)
+- Detrended fluctuation analysis of band-limited amplitude envelopes (EnvDFA; Linkenkaer-Hansen et al., 2001; Hardstone et al., 2012), with the coefficient of variation of the envelope
+- Time irreversibility (Irreversibility; ordinal patterns, Zanin et al., 2020, and skewness of the increments)
 - Aperiodic exponent and offset of the power spectrum (specparam algorithm; Donoghue et al., 2020), static or time-resolved (SPRiNT; Wilson et al., 2022)
 
 Multiscale measures:
@@ -86,6 +88,24 @@ EEG.ascent.SampEn.data                               % one value per channel
 
 Parameters can be tuned with name-value pairs, for example `'tau', 1, 'm', 2, 'r', 0.15` for the entropy measures, or `'chanlist', {'Fz' 'Cz' 'Pz'}` to select channels.
 
+### Temporal structure beyond the spectrum
+
+```matlab
+% Long-range temporal correlations of theta, alpha and beta amplitude (continuous data, 2 min or more)
+EEG = ascent_compute(EEG, 'measure', 'EnvDFA', 'dfabands', [4 8; 8 13; 13 30], 'surrogates', 19);
+EEG.ascent.EnvDFA.data.exponent                      % channels x bands
+EEG.ascent.EnvDFA.data.cv                            % SD/mean of the envelope
+
+% How different the signal looks when played backwards
+EEG = ascent_compute(EEG, 'measure', 'Irreversibility', 'irrevlags', [4 20 40], 'surrogates', 19);
+EEG.ascent.Irreversibility.data.ordinal              % channels x lags (ms)
+EEG.ascent.Irreversibility.data.moment
+```
+
+EnvDFA describes how the amplitude of a rhythm fluctuates over seconds to tens of seconds: an exponent of 0.5 means uncorrelated fluctuations, 0.5 to 1 long-range temporal correlations. These are compatible with critical dynamics but do not demonstrate them. The exponent is fitted from 16 cycles of the band's lowest frequency to 30 s or 10% of the data, whichever is less, and is NaN for the bands left with fewer than 4 window lengths (theta on the 75-s sample dataset). The fluctuation curves are plotted with the range fitted: check that they are straight over it. Irreversibility is zero in theory for any stationary linear Gaussian signal, whatever its spectrum, but an estimate is always above zero, and blinks, heartbeats and muscle bursts are irreversible too.
+
+Both measures should be compared with surrogates rather than with 0.5 or 0, and between recordings of equal length. On simulated linear signals (1/f with an alpha peak, 256 Hz), the alpha exponent averaged .56 at 2 min and .54 at 10 min, with a between-signal SD of .060 at 2 min, .036 at 5 min and .015 at 10 min, and the ordinal index at 20 ms went from .015 at 1 min to .005 at 5 min. With 19 surrogates, 1 to 9% of linear signals had p <= .05 (100 signals per case). The surrogate test detected an asymmetric alpha waveform in all 1-min signals, but a weak long-memory modulation of the amplitude in only 10% of 3-min signals with the alpha exponent: a single short recording has little power. Neither measure crosses boundary events or epoch limits. Their settings are in Hz, s and ms; between 256 and 512 Hz the same signals gave close values, except the ordinal index at 4 ms, which was lower at 512 Hz.
+
 ### Aperiodic activity (1/f)
 
 ```matlab
@@ -128,7 +148,7 @@ The cluster threshold can be changed when plotting again, e.g. `ascent_plot(EEG.
 
 Entropy depends on the power spectrum: slow, high-power activity such as alpha and the 1/f slope lowers it (Kosciessa et al., 2020; Courtiol et al., 2016). Every entropy and fractal measure therefore saves, next to its result, the aperiodic exponent and offset and the alpha power of the same signals in `EEG.ascent.<measure>.covariates`, so that a group analysis can test entropy with them as covariates. On ICs, offset and alpha power depend on the arbitrary scale of each IC, so compare them within an IC only. This adds the time of one aperiodic fit to each computation (`'spectralcovariates', false` to skip). To test whether a result reflects more than the spectrum, `'surrogates', 19` (or more) also computes the measure on spectrum-preserving surrogates and saves, in `EEG.ascent.<measure>.surrogates`, the surrogate mean and SD, the original minus the surrogate mean, a z-score and a rank p-value per channel and scale. This costs one computation of the measure per surrogate. By default each signal is rank-transformed to a Gaussian distribution and phase-randomized with the same phases for all signals, on a segment whose ends match (Theiler et al., 1992; Prichard & Theiler, 1994), so that the test is about the dynamics and not the amplitude distribution. On simulated signals (100 per case, SampEn, 19 surrogates) this rejected 5-6% of linear signals, Gaussian or distorted, and 100% of a noisy chaotic map; plain phase randomization (`'surrogatemethod', 'phase'`) rejected all distorted linear signals, and IAAFT (`'iaaft'`; Schreiber & Schmitz, 1996) 20% of Gaussian and all distorted ones. The p-value ranks the original's distance from the mean of all N+1 values, which is exact when the null hypothesis holds. Multiscale figures can label each scale with the frequencies it keeps (`'scalefreq', true`). This is on by default for mMSE, where a filter sets them. With mean or median coarse-graining the labels are approximate, because averaging is a weak filter, and ASCENT says so; SD and variance coarse-graining have no frequency mapping. In all cases the entropy at a scale depends on all the power it keeps, not only on the labeled upper limit.
 
-Any measure can be computed on the independent components (ICs) instead of the scalp channels with `'domain', 'ica'`. IC results are back-projected to the scalp for the topographies. When the dataset has ICLabel classifications, the ICs classified as brain are marked with a dot. When it has dipole fits (DIPFIT), every measure except the multivariate ones adds a figure with the equivalent dipoles of the dipolar ICs (residual variance < 15%) located inside the brain on the MNI template: color shows the value of each IC (its mean across scales for multiscale measures, the exponent for the aperiodic fit), size the goodness of fit, and shape the ICLabel class (circles: brain; squares: other classes). Each dipole is labeled with its region in the AAL atlas, and the table of ICLabel classes, residual variances and regions is printed and saved in `EEG.ascent.<measure>.ic_info`. ASCENT also warns when the channel locations are not coregistered with the MNI head model (e.g., EEGLAB coordinates used with an identity transform).
+Any measure can be computed on the independent components (ICs) instead of the scalp channels with `'domain', 'ica'`. The topography shows at each channel the average of the IC values, weighted by the absolute scalp maps of the ICs (each scaled to the same size), so that it does not depend on the arbitrary sign and scale of the ICs. It is smooth: use the dipoles or the IC values for localization. Versions up to 2.3 multiplied the values by the mixing matrix instead (as in Figures 3 and 5 of the paper): those maps change with the sign of the ICs and should not be interpreted. When the dataset has ICLabel classifications, the ICs classified as brain are marked with a dot. When it has dipole fits (DIPFIT), every measure except the multivariate ones adds a figure with the equivalent dipoles of the dipolar ICs (residual variance < 15%) located inside the brain on the MNI template: color shows the value of each IC (its mean across scales for multiscale measures, the exponent for the aperiodic fit), size the goodness of fit, and shape the ICLabel class (circles: brain; squares: other classes). Each dipole is labeled with its region in the AAL atlas, and the table of ICLabel classes, residual variances and regions is printed and saved in `EEG.ascent.<measure>.ic_info`. ASCENT also warns when the channel locations are not coregistered with the MNI head model (e.g., EEGLAB coordinates used with an identity transform).
 
 ```matlab
 EEG = ascent_compute(EEG, 'measure', 'RCMFE', 'domain', 'ica', 'coarsing', 'std', 'num_scales', 30);
@@ -195,20 +215,24 @@ Power spectral density, raw (first) and after removing the aperiodic component (
 - Costa, M., Goldberger, A. L., & Peng, C.-K. (2002). Multiscale entropy analysis of complex physiologic time series. *Physical Review Letters*, 89, 068102.
 - Courtiol, J., Perdikis, D., Petkoski, S., Müller, V., Huys, R., Sleimen-Malkoun, R., & Jirsa, V. K. (2016). The multiscale entropy: Guidelines for use and interpretation in brain signal analysis. *Journal of Neuroscience Methods*, 273, 175-190.
 - Delorme, A., & Makeig, S. (2004). EEGLAB: An open source toolbox for analysis of single-trial EEG dynamics including independent component analysis. *Journal of Neuroscience Methods*, 134, 9-21.
+- Diachenko, M., Sharma, A., Smit, D. J. A., Mansvelder, H. D., Bruining, H., de Geus, E., Avramiea, A.-E., & Linkenkaer-Hansen, K. (2024). Functional excitation-inhibition ratio indicates near-critical oscillations across frequencies. *Imaging Neuroscience*, 2, imag-2-00318. https://doi.org/10.1162/imag_a_00318
 - Donoghue, T., Haller, M., Peterson, E. J., et al. (2020). Parameterizing neural power spectra into periodic and aperiodic components. *Nature Neuroscience*, 23, 1655-1665.
 - Esteller, R., Vachtsevanos, G., Echauz, J., & Litt, B. (2001). A comparison of waveform fractal dimension algorithms. *IEEE Transactions on Circuits and Systems I*, 48, 177-183.
 - Flood, M. W., & Grimm, B. (2021). EntropyHub: An open-source toolkit for entropic time series analysis. *PLoS ONE*, 16, e0259448.
 - Grandy, T. H., Garrett, D. D., Schmiedek, F., & Werkle-Bergner, M. (2016). On the estimation of brain signal entropy from sparse neuroimaging data. *Scientific Reports*, 6, 23073.
+- Hardstone, R., Poil, S.-S., Schiavone, G., et al. (2012). Detrended fluctuation analysis: A scale-free view on neuronal oscillations. *Frontiers in Physiology*, 3, 450.
 - Higuchi, T. (1988). Approach to an irregular time series on the basis of the fractal theory. *Physica D*, 31, 277-283.
 - Kamali, S., Baroni, F., & Varona, P. (2026). ExSEnt: Extrema-segmented entropy analysis of time series. *Nonlinear Dynamics*, 114, 980.
 - Kloosterman, N. A., Kosciessa, J. Q., Lindenberger, U., Fahrenfort, J. J., & Garrett, D. D. (2020). Boosts in brain signal variability track liberal shifts in decision bias. *eLife*, 9, e54201.
 - Kosciessa, J. Q., Kloosterman, N. A., & Garrett, D. D. (2020). Standard multiscale entropy reflects neural dynamics at mismatched temporal scales: What's signal irregularity got to do with it? *PLoS Computational Biology*, 16, e1007885.
+- Linkenkaer-Hansen, K., Nikouline, V. V., Palva, J. M., & Ilmoniemi, R. J. (2001). Long-range temporal correlations and scaling behavior in human brain oscillations. *Journal of Neuroscience*, 21, 1370-1377.
 - Prichard, D., & Theiler, J. (1994). Generating surrogate data for time series with several simultaneously measured variables. *Physical Review Letters*, 73, 951-954.
 - Richman, J. S., & Moorman, J. R. (2000). Physiological time-series analysis using approximate entropy and sample entropy. *American Journal of Physiology - Heart and Circulatory Physiology*, 278, H2039-H2049.
 - Schreiber, T., & Schmitz, A. (1996). Improved surrogate data for nonlinearity tests. *Physical Review Letters*, 77, 635-638.
 - Theiler, J., Eubank, S., Longtin, A., Galdrikian, B., & Farmer, J. D. (1992). Testing for nonlinearity in time series: The method of surrogate data. *Physica D*, 58, 77-94.
 - Wilson, L. E., da Silva Castanheira, J., & Baillet, S. (2022). Time-resolved parameterization of aperiodic and periodic brain activity. *eLife*, 11, e77348.
 - Wu, S.-D., Wu, C.-W., Lin, S.-G., Wang, C.-C., & Lee, K.-Y. (2013). Time series analysis using composite multiscale entropy. *Entropy*, 15, 1069-1084.
+- Zanin, M., Güntekin, B., Aktürk, T., Hanoğlu, L., & Papo, D. (2020). Time irreversibility of resting-state activity in the healthy brain and pathology. *Frontiers in Physiology*, 10, 1619.
 
 ## Author and license
 
