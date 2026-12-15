@@ -1,5 +1,5 @@
 classdef test_temporal_structure < matlab.unittest.TestCase
-% compute_EnvDFA and compute_Irreversibility: against independent loop versions,
+% compute_EnvDFA, compute_Irreversibility and compute_Attractor: against independent loop versions,
 % signals with known values, and through ascent_compute.
 %
 %   runtests('tests/test_temporal_structure.m')
@@ -247,6 +247,63 @@ classdef test_temporal_structure < matlab.unittest.TestCase
             [~, A] = evalc_compute(EEG, 'measure', 'Irreversibility', args{:});
             [~, B] = evalc_compute(EEG, 'measure', 'Irreversibility', 'domain', 'ica', args{:});
             tc.verifyEqual(B.ascent.Irreversibility.data.ordinal, A.ascent.Irreversibility.data.ordinal, 'AbsTol', 1e-12);
+        end
+
+        %% ---------- Attractor (delay embedding)
+        function attractor_closed_form(tc)
+            % The covariance of x(t), x(t+tau), x(t+2tau) holds r(tau) and r(2tau):
+            % the ratio follows from the autocorrelation; sign and scale do not matter
+            rng(30); x = filter(1, [1 -1.6 .8], randn(2, 60*tc.fs), [], 2);
+            [r, i] = compute_Attractor(x, tc.fs, 'Delays', [4 25], 'Progress', false);
+            for c = 1:2
+                for k = 1:2
+                    L = i.delays_samples(k); m = size(x,2) - 2*L;
+                    P = [x(c,1:m); x(c,1+L:m+L); x(c,1+2*L:m+2*L)].';
+                    e = eig(cov(P, 1));
+                    tc.verifyEqual(r(c,k), sqrt(min(e) / max(e)), 'RelTol', 1e-9);
+                end
+            end
+            tc.verifyEqual(compute_Attractor(-3 * x, tc.fs, 'Progress', false), r, 'RelTol', 1e-9);
+            % White noise: round cloud; a slow signal: flat at 4 ms
+            w = compute_Attractor(randn(1, 60*tc.fs), tc.fs, 'Progress', false);
+            tc.verifyGreaterThan(w, .95);
+            s = compute_Attractor(cumsum(randn(1, 60*tc.fs)), tc.fs, 'Progress', false);
+            tc.verifyLessThan(s(1), .1);
+        end
+
+        function attractor_gaps_are_breaks(tc)
+            rng(31); x = randn(1, 60*tc.fs); g = 20*tc.fs + (1:5*tc.fs); y = x; y(g) = NaN;
+            [r1, i1] = compute_Attractor(y, tc.fs, 'Progress', false);
+            [r2, i2] = compute_Attractor(x([1:g(1)-1 g(end)+1:end]), tc.fs, 'Breaks', g(1), 'Progress', false);
+            tc.verifyEqual(r1, r2, 'AbsTol', 1e-12); tc.verifyEqual(i1.n_points, i2.n_points);
+            tc.verifyGreaterThan(r1, .95);
+        end
+
+        function attractor_through_ascent_compute(tc)
+            EEG = toy_dataset(tc, 30);
+            [~, E, com] = evalc_compute(EEG, 'measure', 'Attractor', 'attractordelays', [8 20], 'surrogates', 3, ...
+                'vis', false, 'progress', false, 'save', 'never', 'spectralcovariates', false);
+            d = E.ascent.Attractor;
+            tc.verifySize(d.data.ratio, [3 2]); tc.verifySize(d.surrogates.ratio.p, [3 2]);
+            tc.verifyTrue(contains(com, 'attractordelays'));
+            [~, E2] = replay(EEG, com);
+            tc.verifyEqual(E2.ascent.Attractor.data, d.data);
+        end
+
+        function attractor_figures(tc)
+            EEG = toy_dataset(tc, 30);
+            EEG.chanlocs = convertlocs(EEG.chanlocs, 'cart2all');   % polar coordinates for topoplot
+            v = get(groot, 'DefaultFigureVisible'); set(groot, 'DefaultFigureVisible', 'off');
+            c = onCleanup(@() set(groot, 'DefaultFigureVisible', v));
+            before = findall(groot, 'Type', 'figure');
+            evalc_compute(EEG, 'measure', 'Attractor', 'vis', true, 'progress', false, 'save', 'never', 'spectralcovariates', false);
+            new = setdiff(findall(groot, 'Type', 'figure'), before);
+            tc.verifyEqual(numel(new), 3);          % one map per delay and the clouds
+            ax = findall(new(strcmp(get(new, 'Name'), 'Attractor (delay embedding)')), 'Type', 'axes');
+            tc.verifyNumElements(ax, 12);           % 3 signals x (data, surrogate) x 2 delays
+            close(new);
+            h = plot_Attractor(randn(4, 20*tc.fs), tc.fs, 'Surrogate', false);
+            tc.verifyNumElements(h, 2); close(h);
         end
     end
 end

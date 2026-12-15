@@ -19,6 +19,7 @@ Uniscale measures:
 - Higuchi fractal dimension (HigFracDim; Higuchi, 1988)
 - Detrended fluctuation analysis of band-limited amplitude envelopes (EnvDFA; Linkenkaer-Hansen et al., 2001; Hardstone et al., 2012), with the coefficient of variation of the envelope
 - Time irreversibility (Irreversibility; ordinal patterns, Zanin et al., 2020, and skewness of the increments)
+- Attractor plots: delay-embedding clouds of each signal beside a surrogate (Attractor; after Eagleman et al., 2018, 2019), with the axis ratio of their covariance ellipsoid
 - Aperiodic exponent and offset of the power spectrum (specparam algorithm; Donoghue et al., 2020), static or time-resolved (SPRiNT; Wilson et al., 2022)
 
 Multiscale measures:
@@ -102,9 +103,29 @@ EEG.ascent.Irreversibility.data.ordinal              % channels x lags (ms)
 EEG.ascent.Irreversibility.data.moment
 ```
 
-EnvDFA describes how the amplitude of a rhythm fluctuates over seconds to tens of seconds: an exponent of 0.5 means uncorrelated fluctuations, 0.5 to 1 long-range temporal correlations. These are compatible with critical dynamics but do not demonstrate them. The exponent is fitted from 16 cycles of the band's lowest frequency to 30 s or 10% of the data, whichever is less, and is NaN for the bands left with fewer than 4 window lengths (theta on the 75-s sample dataset). The fluctuation curves are plotted with the range fitted: check that they are straight over it. Irreversibility is zero in theory for any stationary linear Gaussian signal, whatever its spectrum, but an estimate is always above zero, and blinks, heartbeats and muscle bursts are irreversible too.
+EnvDFA describes how the amplitude of a rhythm fluctuates over seconds to tens of seconds: an exponent of 0.5 means uncorrelated fluctuations, 0.5 to 1 long-range temporal correlations. These are compatible with critical dynamics but do not demonstrate them. The exponent is fitted from 16 cycles of the band's lowest frequency to 30 s or 10% of the data, whichever is less, and is NaN, with a warning, for the bands left with fewer than 4 window lengths (theta on the 75-s sample dataset): a band needs about 320/f s of continuous data. The band-pass filters are short (two cycles of the lowest frequency, as published), so neighbouring frequencies leak in: in eyes-closed data the beta envelope can follow alpha. The fluctuation curves are plotted with the range fitted: check that they are straight over it. Irreversibility is zero in theory for any stationary linear Gaussian signal, whatever its spectrum, but an estimate is always above zero, and blinks, heartbeats and muscle bursts are irreversible too.
 
-Both measures should be compared with surrogates rather than with 0.5 or 0, and between recordings of equal length. On simulated linear signals (1/f with an alpha peak, 256 Hz), the alpha exponent averaged .56 at 2 min and .54 at 10 min, with a between-signal SD of .060 at 2 min, .036 at 5 min and .015 at 10 min, and the ordinal index at 20 ms went from .015 at 1 min to .005 at 5 min. With 19 surrogates, 1 to 9% of linear signals had p <= .05 (100 signals per case). The surrogate test detected an asymmetric alpha waveform in all 1-min signals, but a weak long-memory modulation of the amplitude in only 10% of 3-min signals with the alpha exponent: a single short recording has little power. Neither measure crosses boundary events or epoch limits. Their settings are in Hz, s and ms; between 256 and 512 Hz the same signals gave close values, except the ordinal index at 4 ms, which was lower at 512 Hz.
+Both measures should be compared with surrogates rather than with 0.5 or 0, and between recordings of equal length. On simulated linear signals (1/f with an alpha peak, 256 Hz), the alpha exponent averaged .56 at 2 min and .54 at 10 min, with a between-signal SD of .060 at 2 min, .036 at 5 min and .015 at 10 min, and the ordinal index at 20 ms went from .015 at 1 min to .005 at 5 min. With 19 surrogates, 1 to 9% of linear signals had p <= .05 (100 signals per case). The surrogate test detected an asymmetric alpha waveform in all 1-min signals, but a weak long-memory modulation of the amplitude in only 10% of 3-min signals with the alpha exponent: a single short recording has little power. Neither measure crosses boundary events, epoch limits or missing samples. Their settings are in Hz, s and ms; between 256 and 512 Hz the same signals gave close values, except the ordinal index at 4 ms, which was lower at 512 Hz.
+
+### Attractor plots (delay embedding)
+
+```matlab
+% Clouds of x(t), x(t+tau), x(t+2 tau) at 4 and 25 ms, and the axis ratio of each cloud
+EEG = ascent_compute(EEG, 'measure', 'Attractor', 'attractordelays', [4 25]);
+EEG.ascent.Attractor.data.ratio                      % channels x delays
+
+% Any signals, e.g. the same channel in two conditions (rotate the clouds with the mouse)
+oz = @(E) E.data(strcmp({E.chanlocs.labels}, 'Oz'), :);
+plot_Attractor({oz(EEG_closed), oz(EEG_open)}, EEG.srate, 'Labels', {'Oz, eyes closed', 'Oz, eyes open'});
+```
+
+Plotting a signal against delayed copies of itself draws a cloud whose shape changes with the brain state. Eagleman et al. (2018, 2019) summarized it by the ratio of the shortest to the longest axis of an ellipsoid around it, which fell at loss of consciousness under anaesthesia. ASCENT draws the clouds of the signals with the lowest, median and highest ratio, each beside a surrogate with the same power spectrum, and maps the ratio of the covariance ellipsoid (the enclosing ellipsoid of the papers rests on a few extreme points).
+
+The covariance of the cloud is fixed by the autocorrelation of the signal at tau and 2 tau, so the ratio is a description of the power spectrum, not evidence of chaos or of an attractor. At 4 ms the cloud is flat when slow activity dominates and rounder with fast activity, including muscle; at 25 ms (a quarter of an alpha cycle) alpha draws loops. On 40 eyes-closed and eyes-open recordings (enclosing ellipsoid, 4 ms, 8 channels), the ratio separated the two conditions only through the spectrum: their surrogates differed as much, and data minus surrogates did not differ between conditions (dz = -.03). The surrogate test is therefore not informative for this measure (ASCENT warns), and the clouds are best read as a picture of the dynamics. Whatever a cloud shares with its surrogate comes from the spectrum. Its sign and scale do not matter for independent components (the cloud turns over, the ratio is unchanged).
+
+Sample dataset: flattest clouds over posterior sites (alpha), roundest over temporal sites (T8, FC5).
+
+<img alt="Attractor clouds" src="img/fig_attractor_clouds.png" width="85%" />
 
 ### Aperiodic activity (1/f)
 
@@ -217,6 +238,8 @@ Power spectral density, raw (first) and after removing the aperiodic component (
 - Delorme, A., & Makeig, S. (2004). EEGLAB: An open source toolbox for analysis of single-trial EEG dynamics including independent component analysis. *Journal of Neuroscience Methods*, 134, 9-21.
 - Diachenko, M., Sharma, A., Smit, D. J. A., Mansvelder, H. D., Bruining, H., de Geus, E., Avramiea, A.-E., & Linkenkaer-Hansen, K. (2024). Functional excitation-inhibition ratio indicates near-critical oscillations across frequencies. *Imaging Neuroscience*, 2, imag-2-00318. https://doi.org/10.1162/imag_a_00318
 - Donoghue, T., Haller, M., Peterson, E. J., et al. (2020). Parameterizing neural power spectra into periodic and aperiodic components. *Nature Neuroscience*, 23, 1655-1665.
+- Eagleman, S. L., Vaughn, D. A., Drover, D. R., Drover, C. M., Cohen, M. S., Ouellette, N. T., & MacIver, M. B. (2018). Do complexity measures of frontal EEG distinguish loss of consciousness in geriatric patients under anesthesia? *Frontiers in Neuroscience*, 12, 645. https://doi.org/10.3389/fnins.2018.00645
+- Eagleman, S. L., Chander, D., Reynolds, C., Ouellette, N. T., & MacIver, M. B. (2019). Nonlinear dynamics captures brain states at different levels of consciousness in patients anesthetized with propofol. *PLoS ONE*, 14(10), e0223921. https://doi.org/10.1371/journal.pone.0223921
 - Esteller, R., Vachtsevanos, G., Echauz, J., & Litt, B. (2001). A comparison of waveform fractal dimension algorithms. *IEEE Transactions on Circuits and Systems I*, 48, 177-183.
 - Flood, M. W., & Grimm, B. (2021). EntropyHub: An open-source toolkit for entropic time series analysis. *PLoS ONE*, 16, e0259448.
 - Grandy, T. H., Garrett, D. D., Schmiedek, F., & Werkle-Bergner, M. (2016). On the estimation of brain signal entropy from sparse neuroimaging data. *Scientific Reports*, 6, 23073.
