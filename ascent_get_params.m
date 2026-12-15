@@ -18,7 +18,7 @@ function [p, EEG] = ascent_get_params(EEG, varargin)
 %
 %   General:
 %     p.measure       'RCMFE' | 'SampEn' | 'FuzzEn' | 'ExSEnt' | 'FracDim' |
-%                     'HigFracDim' | 'EnvDFA' | 'Irreversibility' | 'Aperiodic' | 'MSE' | 'mMSE' |
+%                     'HigFracDim' | 'EnvDFA' | 'Irreversibility' | 'Attractor' | 'Aperiodic' | 'MSE' | 'mMSE' |
 %                     'MFE' | 'RCMFE' | 'RCmvMFE'             (default: 'RCMFE')
 %     p.domain        'channel' (scalp channels) | 'ica'     (default: 'channel')
 %                     'ica' runs the measure on EEG.icaact; the channel
@@ -57,10 +57,11 @@ function [p, EEG] = ascent_get_params(EEG, varargin)
 %   HigFracDim:
 %     p.kmax           largest Higuchi interval in samples   (default: 16)
 %
-%   EnvDFA, Irreversibility:
+%   EnvDFA, Irreversibility, Attractor:
 %     p.dfaBands       [bands x 2] Hz                         (default: [4 8; 8 13; 13 30])
 %     p.dfaFitRange    [min max] window length fitted, s      (default: [] = per band)
 %     p.irrevLags      lags in ms                             (default: [4 20 40])
+%     p.attractorDelays delays in ms                          (default: [4 25])
 %
 %   Sampling rate:
 %     p.timebase       rate (Hz) at which tau, Higuchi intervals and scales are
@@ -109,6 +110,7 @@ p.kmax             = [];
 p.dfaBands         = [];
 p.dfaFitRange      = [];
 p.irrevLags        = [];
+p.attractorDelays  = [];
 p.timebase         = [];
 p.IncludeScale1    = [];
 p.zNorm            = [];
@@ -168,6 +170,7 @@ if isempty(varargin) || (numel(varargin) == 1 && isempty(varargin{1}))
     % Settings of EnvDFA and Irreversibility
     if isstruct(extraParams) && isfield(extraParams, 'dfaBands'),  p.dfaBands  = extraParams.dfaBands;  end
     if isstruct(extraParams) && isfield(extraParams, 'irrevLags'), p.irrevLags = extraParams.irrevLags; end
+    if isstruct(extraParams) && isfield(extraParams, 'attractorDelays'), p.attractorDelays = extraParams.attractorDelays; end
 
     % Unpack aperiodic GUI struct
     if strcmpi(p.measure, 'Aperiodic') && isstruct(extraParams)
@@ -234,6 +237,7 @@ else
             case 'dfabands',         p.dfaBands         = double(val);
             case 'dfafitrange',      p.dfaFitRange      = double(val);
             case 'irrevlags',        p.irrevLags        = double(val);
+            case 'attractordelays',  p.attractorDelays  = double(val);
             case 'includescale1',    p.IncludeScale1    = logical(val);
             case 'znorm',            p.zNorm            = double(val);
             case 'filter_mode',      p.filter_mode      = val;
@@ -432,6 +436,12 @@ elseif strcmpi(p.measure, 'Irreversibility')
     if ~isvector(p.irrevLags) || ~all(isfinite(p.irrevLags) & p.irrevLags > 0)
         error('irrevlags must be one or more positive lags in ms, e.g. [4 20 40].');
     end
+elseif strcmpi(p.measure, 'Attractor')
+    if isempty(p.attractorDelays), p.attractorDelays = [4 25]; end
+    if ~isvector(p.attractorDelays) || ~all(isfinite(p.attractorDelays) & p.attractorDelays > 0)
+        error('attractordelays must be one or more positive delays in ms, e.g. [4 25].');
+    end
+    p.attractorDelays = p.attractorDelays(:).';
 end
 
 % ExSEnt segments the signal at its extrema and has no time lag

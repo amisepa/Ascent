@@ -14,7 +14,7 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %   General:
 %     'measure'          - Complexity measure to compute. One of:
 %                          'SampEn', 'FuzzEn', 'ExSEnt', 'FracDim',
-%                          'HigFracDim', 'EnvDFA', 'Irreversibility',
+%                          'HigFracDim', 'EnvDFA', 'Irreversibility', 'Attractor',
 %                          'Aperiodic', 'MSE', 'mMSE', 'MFE', 'CMFE', 'RCMFE',
 %                          'mvFuzzEn', 'RCmvMFE'
 %     'domain'           - Data to run the measure on (default: 'channel'):
@@ -46,6 +46,16 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %     'irrevlags'        - Lags in ms (default: [4 20 40])
 %     For both, 'surrogates' is recommended: their values without any temporal
 %     structure beyond the spectrum are not exactly 0.5 and 0.
+%
+%   Attractor (delay-embedding clouds, as in Eagleman et al. 2018, 2019):
+%     'attractordelays'  - Delays tau in ms (default: [4 25]). The figures show
+%                          x(t), x(t+tau), x(t+2 tau) beside a surrogate with the
+%                          same spectrum, for the signals with the lowest, median
+%                          and highest ratio (plot_Attractor for any others). The
+%                          value is the axis ratio of the covariance ellipsoid,
+%                          which the power spectrum fixes (see compute_Attractor):
+%                          a description of the spectrum, not evidence of chaos,
+%                          and its surrogate test is not informative.
 %
 %   FracDim (box-counting) changes with the data length itself: compare it only
 %   between signals of equal length.
@@ -210,6 +220,8 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %   EEG.ascent.Irreversibility.data.ordinal - ordinal-pattern distance [signals x lags]
 %   EEG.ascent.Irreversibility.data.moment  - skewness of the increments [signals x lags]
 %   EEG.ascent.Irreversibility.info         - lags used (see compute_Irreversibility)
+%   EEG.ascent.Attractor.data.ratio         - axis ratio of the cloud [signals x delays]
+%   EEG.ascent.Attractor.info               - delays used, axis variances (see compute_Attractor)
 %   EEG.ascent.Aperiodic.data.exponent     - aperiodic exponent [signals x 1]
 %   EEG.ascent.Aperiodic.data.offset        - aperiodic offset [signals x 1]
 %   EEG.ascent.Aperiodic.data.psd           - raw PSD [signals x freqs]
@@ -255,6 +267,10 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %       Zanin, M., Guntekin, B., Akturk, T., Hanoglu, L., & Papo, D. (2020). Time
 %       irreversibility of resting-state activity in the healthy brain and pathology.
 %       Front Physiol, 10, 1619.
+%   Delay embedding (Attractor):
+%       Eagleman, S. L., Chander, D., Reynolds, C., Ouellette, N. T., & MacIver, M. B.
+%       (2019). Nonlinear dynamics captures brain states at different levels of
+%       consciousness in patients anesthetized with propofol. PLoS ONE, 14(10), e0223921.
 %   Multiscale entropy (MSE):
 %       Costa, M., Goldberger, A. L., & Peng, C.-K. (2002). Multiscale entropy analysis
 %       of complex physiologic time series. Phys Rev Lett, 89, 068102.
@@ -470,7 +486,7 @@ end
 
 % Discontinuities: the measures treat the data as one continuous signal, except
 % EnvDFA and Irreversibility, which do not cross them
-keepsBreaks = any(strcmpi(measure, {'envdfa','irreversibility'}));
+keepsBreaks = any(strcmpi(measure, {'envdfa','irreversibility','attractor'}));
 breaks = [];
 if keepsBreaks, breaks = segment_starts(EEG); end
 if keepsBreaks
@@ -533,7 +549,7 @@ if ~isempty(p.timebase)
         else, base = 2:num_scales;
         end
         scaleList = time_to_scales(base / p.timebase, fs, false);
-    elseif any(strcmpi(measure, {'envdfa','irreversibility'}))
+    elseif any(strcmpi(measure, {'envdfa','irreversibility','attractor'}))
         warning('ascent_compute: the settings of %s are already in Hz, s or ms: ''timebase'' changes nothing.', measure);
     elseif any(strcmpi(measure, {'exsent','fracdim'}))
         warning(['ascent_compute: %s has no lag, interval or scale to count in time, so ''timebase'' ' ...
@@ -619,6 +635,11 @@ switch lower(measure)
     case 'irreversibility'
         % Time irreversibility (ordinal patterns and increment skewness)
         [irrOrd, irrMom, info] = compute_Irreversibility(data, fs, 'Lags', p.irrevLags, ...
+            'Breaks', breaks, 'Progress', progress);
+
+    case 'attractor'
+        % Delay-embedding cloud: axis ratio of its covariance ellipsoid
+        [attRatio, info] = compute_Attractor(data, fs, 'Delays', p.attractorDelays, ...
             'Breaks', breaks, 'Progress', progress);
 
     case 'aperiodic'
@@ -771,6 +792,8 @@ switch lower(measure)
     case 'irreversibility'
         EEG.ascent.(measure).data.ordinal = irrOrd;
         EEG.ascent.(measure).data.moment  = irrMom;
+    case 'attractor'
+        EEG.ascent.(measure).data.ratio = attRatio;
     case 'aperiodic'
         EEG.ascent.(measure).data.exponent  = exponent;
         EEG.ascent.(measure).data.offset    = offset;
@@ -849,6 +872,12 @@ end
 % ----------------------------
 % Surrogate test (optional)
 % ----------------------------
+if p.surrogates > 0 && strcmpi(measure, 'attractor')
+    warning(['ascent_compute: the surrogates keep the power spectrum, which fixes the axis ratio: ' ...
+        'they differ from the data only by edge effects (about 1e-5 on the sample dataset), so p ' ...
+        'says nothing about structure beyond the spectrum. Compare the clouds with their surrogate ' ...
+        'in the figure, or use Irreversibility or EnvDFA for a test.']);
+end
 if p.surrogates > 0
     EEG.ascent.(measure).surrogates = surrogate_test(EEG, p, measure, data, isICA, chanIdx, ...
         EEG.ascent.(measure).data);
@@ -912,6 +941,12 @@ if vis
                     ascent_plot(irrOrd(:,k), chanlocs, sprintf('Irreversibility, lag %.3g ms', info.lags_ms(k)), [], icaArgs{:}, 'valueLabel', 'Forward-backward distance');
                 end
 
+            case 'attractor'
+                for k = 1:size(attRatio, 2)
+                    ascent_plot(attRatio(:,k), chanlocs, sprintf('Attractor, delay %.3g ms', info.delays_ms(k)), [], icaArgs{:}, 'valueLabel', 'Axis ratio (shortest / longest)');
+                end
+                plot_attractor_examples(data, fs, attRatio, chanLabels, p.attractorDelays, breaks);
+
             case 'aperiodic'
                 ascent_plot(exponent, chanlocs, 'Aperiodic', [], offset, freqs, psd, psd_corrected, ...
                     icaArgs{:}, 'alphaPower', struct('raw',alpha_raw,'osc',alpha_osc,'band',alphaBand));
@@ -934,6 +969,8 @@ if vis
         end
     elseif strcmpi(measure, 'envdfa')
         plot_EnvDFA(info, dfaExp);   % fluctuation curves; no map for one signal
+    elseif strcmpi(measure, 'attractor')
+        plot_attractor_examples(data, fs, attRatio, chanLabels, p.attractorDelays, breaks);
     else
         disp("Ascent's visualizations require more than 1 signal.");
     end
@@ -1087,7 +1124,7 @@ keys = { ...
     'domain','domain'; 'tau','tau'; 'm','m'; 'r','r'; 'vis','vis'; 'parallel','parallel'; ...
     'progress','progress'; 'coarsing','coarsing'; 'num_scales','num_scales'; ...
     'timescales','timescales'; 'kmax','kmax'; 'timebase','timebase'; ...
-    'dfaBands','dfabands'; 'dfaFitRange','dfafitrange'; 'irrevLags','irrevlags'; ...
+    'dfaBands','dfabands'; 'dfaFitRange','dfafitrange'; 'irrevLags','irrevlags'; 'attractorDelays','attractordelays'; ...
     'IncludeScale1','includescale1'; 'zNorm','znorm'; 'filter_mode','filter_mode'; ...
     'FilterType','filtertype'; 'StartPoints','startpoints'; 'scaleFreq','scalefreq'; ...
     'TimeWin','timewin'; 'TimeStep','timestep'; 'TimeOnly','timeonly'; 'n','n'; ...
@@ -1227,6 +1264,20 @@ if ~isempty(brk)
 end
 
 
+function plot_attractor_examples(data, fs, ratio, labels, delays, breaks)
+% Clouds of the signals with the lowest, median and highest ratio at the first delay
+ok = find(isfinite(ratio(:,1)));
+if isempty(ok), return, end
+[~, o] = sort(ratio(ok,1));
+pick = unique(ok(o(unique(round([1 (numel(o)+1)/2 numel(o)])))), 'stable');
+lab = labels(pick);
+if numel(ok) > 3
+    tag = {'lowest ratio', 'median ratio', 'highest ratio'};
+    lab = strcat(lab, {' ('}, tag(1:numel(pick)), {')'});
+end
+plot_Attractor(double(data(pick,:)), fs, 'Delays', delays, 'Labels', lab, 'Breaks', breaks);
+
+
 function tf = is_boundary(ev)
 % Boundary events: type 'boundary', or -99 with EEGLAB's numeric event types
 tf = cellfun(@(t) ((ischar(t) || isstring(t)) && strcmp(t,'boundary')) || ...
@@ -1347,7 +1398,7 @@ persistent warnedRates
 
 % Rate: once per MATLAB session and rate (not for the measures set in Hz, s or ms)
 ws = warning('query', 'ascent:samplingRate');
-if ~any(strcmpi(measure, {'aperiodic','envdfa','irreversibility'})) && abs(fs - 256) > 1e-9 && ~inTime && ~any(warnedRates == fs) && strcmp(ws.state, 'on')
+if ~any(strcmpi(measure, {'aperiodic','envdfa','irreversibility','attractor'})) && abs(fs - 256) > 1e-9 && ~inTime && ~any(warnedRates == fs) && strcmp(ws.state, 'on')
     warnedRates(end+1) = fs;   % only when shown: a silenced call does not use it up
     warning('ascent:samplingRate', ['ascent_compute: data at %g Hz. Entropy and fractal values ' ...
         'depend on the sampling rate (on simulated EEG, the same settings at 512-1024 Hz moved ' ...
@@ -1369,6 +1420,8 @@ if strcmpi(measure, 'envdfa')
             '2 min (Diachenko et al. 2024), better 5 min or more: windows go up to 10%% of the ' ...
             'data, and bands left with fewer than 4 window lengths give NaN.'], dur);
     end
+    return
+elseif strcmpi(measure, 'attractor')
     return
 elseif strcmpi(measure, 'irreversibility')
     if dur < 60

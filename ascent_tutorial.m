@@ -96,6 +96,12 @@ EEG = ascent_compute(EEG, 'measure', 'EnvDFA', 'dfabands', [4 8; 8 13; 13 30]);
 
 EEG = ascent_compute(EEG, 'measure', 'Irreversibility', 'irrevlags', [4 20 40], 'surrogates', 19);
 
+%% Attractor plots (delay embedding)
+% Clouds of x(t), x(t+tau), x(t+2 tau) at 4 and 25 ms beside a surrogate with the
+% same spectrum, and the axis ratio of each cloud (a description of the spectrum)
+
+EEG = ascent_compute(EEG, 'measure', 'Attractor', 'attractordelays', [4 25]);
+
 %% Aperiodic exponent (i.e. slope) and offset
 
 % normal mode

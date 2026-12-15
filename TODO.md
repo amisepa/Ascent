@@ -28,6 +28,12 @@
   EnvDFA fits bands below 1.3 Hz up to 40/f_low s, warns when a band gets no exponent, and its
   help states the filter leakage (13-30 Hz keeps 27% at 10 Hz); numeric boundary events (-99);
   EnvDFA curves drawn for one signal.
+- DONE: Attractor (delay-embedding clouds after Eagleman et al. 2018, 2019): figure of the
+  signals with the lowest, median and highest ratio, each beside a 'gaussphase' surrogate, side-on
+  to the diagonal; map of the covariance axis ratio at 4 and 25 ms (compute_Attractor,
+  plot_Attractor). The ratio is fixed by the autocorrelation at tau and 2 tau: its surrogate test
+  is uninformative (differences ~5e-6 on .044 at 4 ms gave p <= .05 in 14 of 64 sample channels),
+  so ascent_compute warns. Sample data: 4 ms .024-.132, posterior flattest, T8 roundest.
 - TODO: SampEn and FuzzEn return 0 for a flat channel (not NaN), so its surrogate p is 1 or NaN.
 - TODO: tracked helper scripts (ascent_group_analysis, make_revision_figures, save_figs_high_res,
   validate_specparam_port) contain local paths.

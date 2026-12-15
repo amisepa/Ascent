@@ -7,7 +7,7 @@ function [measType, chanlist, tau, m, coarseType, nScales, extraParams, n, vis, 
 %   GUI #1 (always)     : measure, data domain, channels, vis/progress/parallel
 %   GUI #2a (entropy)   : tau, m  (SampEn, ExSEnt, FracDim, HigFracDim)
 %   GUI #2b (MS/fuzzy)  : tau, m, coarse-graining, scale factors, fuzzy power
-%   GUI #2d (EnvDFA, Irreversibility) : frequency bands, or lags in ms
+%   GUI #2d (EnvDFA, Irreversibility, Attractor) : frequency bands, or lags in ms
 %   GUI #2c (Aperiodic) : PSD settings, aperiodic fitting, correction toggle,
 %                         time-resolved toggle
 %
@@ -21,7 +21,7 @@ function [measType, chanlist, tau, m, coarseType, nScales, extraParams, n, vis, 
 %   coarseType    - coarse-graining method string (multiscale only, else [])
 %   nScales       - number of scale factors      (multiscale only, else [])
 %   extraParams   - struct of aperiodic settings (Aperiodic), .dfaBands (EnvDFA),
-%                   .irrevLags (Irreversibility), else []
+%                   .irrevLags (Irreversibility), .attractorDelays (Attractor), else []
 %   n             - fuzzy power                  (fuzzy measures only, else [])
 %   vis           - logical, visualize outputs
 %   parallelComp  - logical, use parallel computing
@@ -47,7 +47,7 @@ end
 % GUI #1 - all measures
 % ---------------------------
 meas = {'Aperiodic' 'SampEn' 'FuzzEn' 'ExSEnt' 'FracDim' 'HigFracDim' ...
-        'EnvDFA' 'Irreversibility' 'MSE' 'mMSE' 'MFE' 'RCMFE' 'mvFuzzEn' 'RCmvMFE'};
+        'EnvDFA' 'Irreversibility' 'Attractor' 'MSE' 'mMSE' 'MFE' 'RCMFE' 'mvFuzzEn' 'RCmvMFE'};
 
 domains = {'Scalp channels' 'ICA components'};
 
@@ -227,11 +227,12 @@ end
 coarseType = []; nScales = []; n = []; extraParams = [];
 
 % ---------------------------
-% GUI #2d - EnvDFA and Irreversibility
+% GUI #2d - EnvDFA, Irreversibility and Attractor
 % ---------------------------
-if any(strcmpi(measType, {'EnvDFA', 'Irreversibility'}))
+if any(strcmpi(measType, {'EnvDFA', 'Irreversibility', 'Attractor'}))
     isDFA = strcmpi(measType, 'EnvDFA');
     if isDFA, lab = 'Frequency bands (Hz), separated by semicolons:'; def = '4 8; 8 13; 13 30';
+    elseif strcmpi(measType, 'Attractor'), lab = 'Delays (ms):';      def = '4 25';
     else,     lab = 'Time lags (ms):';                                def = '4 20 40';
     end
     while true
@@ -246,7 +247,10 @@ if any(strcmpi(measType, {'EnvDFA', 'Irreversibility'}))
         def = param_t{1};
         uiwait(errordlg('Enter numbers only, e.g. 8 13 (bands: two per row, rows separated by ;).', 'ASCENT'));
     end
-    if isDFA, extraParams.dfaBands = v; else, extraParams.irrevLags = v(:).'; end
+    if isDFA, extraParams.dfaBands = v;
+    elseif strcmpi(measType, 'Attractor'), extraParams.attractorDelays = v(:).';
+    else, extraParams.irrevLags = v(:).';
+    end
     return;
 end
 
