@@ -85,6 +85,23 @@ EEG = ascent_compute(EEG, 'measure', 'ExSEnt', 'r', .15);
 
 EEG = ascent_compute(EEG, 'measure', 'HigFracDim');  % 'HigFracDim' = Higushi version; 'FracDim' = box-counting version
 
+%% Detrended fluctuation analysis of amplitude envelopes (EnvDFA)
+% Long-range temporal correlations of theta, alpha and beta amplitude. The sample
+% dataset (75 s) is too short for theta (NaN): use 2 min or more, better 5 min.
+
+EEG = ascent_compute(EEG, 'measure', 'EnvDFA', 'dfabands', [4 8; 8 13; 13 30]);
+
+%% Time irreversibility
+% Forward vs backward ordinal patterns, at 4, 20 and 40 ms, against surrogates
+
+EEG = ascent_compute(EEG, 'measure', 'Irreversibility', 'irrevlags', [4 20 40], 'surrogates', 19);
+
+%% Attractor plots (delay embedding)
+% Clouds of x(t), x(t+tau), x(t+2 tau) at 4 and 25 ms beside a surrogate with the
+% same spectrum, and the axis ratio of each cloud (a description of the spectrum)
+
+EEG = ascent_compute(EEG, 'measure', 'Attractor', 'attractordelays', [4 25]);
+
 %% Aperiodic exponent (i.e. slope) and offset
 
 % normal mode
