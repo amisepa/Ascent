@@ -11,8 +11,8 @@ function ascent_plot_multiscale(entropyData, chanlocs, entropyType, scales, opt)
 %   multiscale + one signal   : single curve
 %   uniscale   + one signal   : scalar bar
 %
-% In ICA mode, topos are the cluster-mean entropy back-projected to the scalp
-% through icawinv, and chanlocs are the channels the decomposition ran on.
+% In ICA mode, topos are the average of the IC values (over the cluster's scales)
+% weighted by the IC scalp maps (see ic_scalp_average), and chanlocs are the channels the decomposition ran on.
 %
 % Copyright (C) 2021-2026 Cedric Cannard. ASCENT EEGLAB plugin, GNU GPL v3 or later (see LICENSE).
 
@@ -207,7 +207,7 @@ if multiscale && multiChan
         % Panel titles: short in the compact layouts; two lines in the narrow
         % IC curve and topo panels
         if compact && isICA
-            topoTitle = {'Back-projected', ['scales ' scRange]};
+            topoTitle = {'IC average on scalp', ['scales ' scRange]};
             if usedCluster
                 curveTitle = {'Cluster mean', sprintf('(%d ICs)', nCh_k)};
             else
@@ -260,9 +260,9 @@ if multiscale && multiChan
             title(ax_bar, barTitle, 'Interpreter','none');
         end
 
-        % Topo: channel entropy, or for ICs the cluster mean back-projected
-        % to the scalp through icawinv
-        if isICA, tv = icawinv * topo_vals_k; else, tv = topo_vals_k; end
+        % Topo: channel entropy, or for ICs the average of all ICs weighted by
+        % their scalp maps
+        if isICA, tv = ic_scalp_average(topo_vals_k, icawinv); else, tv = topo_vals_k; end
         plot_topo(ax_topo, tv, chanlocs, max(7, round(7*lw)));
         title(ax_topo, topoTitle, 'Interpreter','none');
 
@@ -325,10 +325,10 @@ elseif ~multiscale && multiChan
              'HorizontalAlignment','center','VerticalAlignment','middle','FontWeight','bold');
     else
         if isICA
-            bp_vals=icawinv*vals(:); finBP=bp_vals(isfinite(bp_vals));
+            bp_vals=ic_scalp_average(vals, icawinv); finBP=bp_vals(isfinite(bp_vals));
             axes(ax_uni); ascent_topo(bp_vals,chanlocs,'emarker',{'.','k',15,1},'electrodes','labels'); %#ok<LAXES>
             if min(finBP)<max(finBP), clim(ax_uni,[min(finBP)*0.95 max(finBP)*1.05]); end
-            title(ax_uni,[entropyType ' (back-projected)'],'Interpreter','none');
+            title(ax_uni,{entropyType, 'average of the ICs, weighted by their scalp maps'},'Interpreter','none');
         else
             axes(ax_uni); ascent_topo(vals,chanlocs,'emarker',{'.','k',15,1},'electrodes','labels'); %#ok<LAXES>
             if min(finiteVals)<max(finiteVals)

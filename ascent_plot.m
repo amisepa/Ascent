@@ -15,7 +15,7 @@ function ascent_plot(entropyData, chanlocs, entropyType, scales, varargin)
 %               when 'ICA' is true
 % chanlocs    : EEGLAB channel locations. In ICA mode these are the scalp
 %               channels the decomposition ran on (EEG.chanlocs(EEG.icachansind)),
-%               i.e. the ones icawinv back-projects onto.
+%               i.e. the rows of icawinv.
 % entropyType : label, e.g., 'RCMFEsigma' or 'MSE (std)'
 % scales      : cellstr of scale labels or numeric 1:S
 % varargin    : context-dependent optional inputs:

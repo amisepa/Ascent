@@ -20,8 +20,8 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %                            'channel' - scalp channel signals (EEG.data)
 %                            'ica'     - independent components (EEG.icaact).
 %                          ICA mode requires an existing decomposition; IC
-%                          results are back-projected to the scalp for topos
-%                          using EEG.icawinv. 'chanlist' is ignored (all ICs).
+%                          topos show the average of the IC values weighted
+%                          by the IC scalp maps (see ic_scalp_average). 'chanlist' is ignored (all ICs).
 %     'chanlist'         - Channel labels, e.g. {'Fz','Cz', 'POz'} or 'all' (default: all)
 %                          Channel domain only.
 %     'tau'              - Time lag for embedding (default: 1)

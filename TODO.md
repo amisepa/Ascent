@@ -1,5 +1,18 @@
 # ASCENT: TODO
 
+## Status 2026-12-15 (version 2.4: IC scalp maps only)
+- DONE: IC scalp maps, all measures. They were icawinv * values, which changes with the arbitrary
+  sign of each IC. Now ic_scalp_average: average of the IC values weighted by |icawinv| (columns at
+  unit RMS); the aperiodic offset first includes the IC's scale. On the sample dataset, Spearman
+  correlation with the same measure computed on the channels, old / new: RCMFE scales 5-11
+  -.54 / .84, exponent .61 / .85, offset -.24 / .80. README Figs. 3 and 5 redrawn.
+- RELEASE NOTE: the IC maps of Figs. 3 and 5 of the paper (RCMFE, exponent, offset) should not be
+  interpreted: maxima "posterior", "right posterior" and "right lateral" came from the IC signs.
+  IC values, clusters, dipoles and the group results (channels) are not affected.
+- NEXT, 2.5 (branch v2.5, more tests first): EnvDFA, Irreversibility, Attractor plots, and the
+  surrogate fixes (flat channels, NaN p, ties of quantized data), numeric boundary events (-99),
+  'valueLabel' in ascent_plot.
+
 ## Status 2026-12-09 (branch v2.3, not released)
 - DONE: cluster display. The heatmap is no longer drawn over: each cluster is marked in the
   margins (a bar above the heatmap over its scales, a tick beside each member row, one lane per
