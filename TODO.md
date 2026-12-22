@@ -79,6 +79,9 @@
   left 67-70% of the math effect, adding the offset changed nothing, log total + log background alpha
   left 52-56%, five bands 36-40%. Help and README say: report with and without covariates (they can
   enlarge an effect), and alpha_osc is the subtraction rule (division can flip the sign).
+  Rerun with ascent_compute's own bandpower_log on all 900 ds004148 recordings: same as the separate
+  band powers (r 1.000; RCMFE coarse math effect keeps 36%, 42% of channels in sessions 2+3), and the
+  band control turns null fine-scale and SampEn contrasts into t +2 to +2.8 (suppression).
 - DONE 2026-12-21: alpha under both background rules, from the OneOverF separation work (paper in
   preparation; cite it once out, no results in the README until then). Aperiodic saves alpha_osc
   (lambda = 0, raw - bg, uV^2/Hz), alpha_div (lambda = 1, osc ./ bg), alpha_nonpos (share of signals
