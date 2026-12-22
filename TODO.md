@@ -104,8 +104,13 @@
 - PLANNED: time-resolved lambda. lambda is identified only across spectra whose background varies,
   so a lambda over time needs windows that each pool many epochs; design it before coding and never
   ship a lambda per SPRiNT window.
-- TODO, at release: vers = '2.5' in eegplugin_ascent; release note from the 2.4 draft (new
-  measures, other fixes); README changes already in.
+- DONE 2026-12-21: vers = '2.5' (03f711b); release note written; ASCENT2.5.zip built from 03f711b
+  (75 files: the 2.4 layout plus the new functions and ascent_lambda_curve).
+  From the unzipped zip only: tests 204/204, every tutorial call (30, with EnvDFA, Irreversibility,
+  Attractor and the censored background) runs and its 43 figures render.
+- NEXT, release 2.5 (each step on the author's go-ahead): merge v2.5 into main, tag v2.5, GitHub
+  release with the zip and note, EEGLAB extension manager submission (the pending 2.4 request
+  still holds the old zip with the measures).
 - NEXT measures: LZ76 and permutation entropy, then attractor figure, distance to criticality, RQA.
 
 ## Status 2026-12-09 (branch v2.3, not released)
