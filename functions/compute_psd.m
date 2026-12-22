@@ -14,6 +14,10 @@ function [psd, freqs] = compute_psd(data, fs, varargin)
 %   'detrend'    - linear detrend entire signal before Welch (default: true)
 %   'Progress'   - print per-channel progress to console (default: true)
 %   'Parallel'   - use parfor across channels (default: true)
+%   'Breaks'     - first sample of each new segment (epochs, boundaries; default:
+%                  none). Each segment is detrended on its own and the Welch
+%                  windows stay within a segment: the PSD averages every window
+%                  that fits in a segment. Segments shorter than winSec are left out.
 %
 % OUTPUTS:
 %   psd         - [channels x freqs] linear power spectral density (uV^2/Hz)
@@ -48,6 +52,7 @@ addParameter(p, 'nfft',       [],        @(x) isempty(x) || (isnumeric(x) && iss
 addParameter(p, 'detrend',    true,      @islogical);
 addParameter(p, 'Progress',   true,     @islogical);
 addParameter(p, 'Parallel',   true,     @islogical);
+addParameter(p, 'Breaks',     [],       @(x) isnumeric(x) && (isempty(x) || isvector(x)));
 parse(p, data, fs, varargin{:});
 opt = p.Results;
 
@@ -84,6 +89,33 @@ if opt.Progress
 end
 
 % --- optionally linear-detrend entire signal before Welch ---
+[segF, segL] = segment_limits(size(data, 2), opt.Breaks);
+if numel(segF) > 1
+    % Segments: detrend each, and average the Welch windows that fit in them
+    useSeg = segL - segF + 1 >= segLen;
+    if ~any(useSeg)
+        error('compute_psd:ShortSegments', ['No segment is as long as the %.3g-s Welch window ' ...
+            '(longest %.3g s): use a shorter window (winSec).'], opt.winSec, max(segL - segF + 1) / fs);
+    end
+    segF = segF(useSeg); segL = segL(useSeg);
+    nWin = floor((segL - segF + 1 - noverlap) / (segLen - noverlap));   % Welch windows per segment
+    [~, freqs_full] = pwelch(zeros(segLen, 1), win, noverlap, nfft, fs);
+    fMask = freqs_full >= opt.freqRange(1) & freqs_full <= opt.freqRange(2);
+    freqs = freqs_full(fMask)';
+    psd   = zeros(size(data, 1), sum(fMask));
+    for k = 1:numel(segF)
+        X = double(data(:, segF(k):segL(k)))';
+        if opt.detrend, X = detrend(X, 'linear'); end   % down the columns: each channel over time
+        pxx = pwelch(X, win, noverlap, nfft, fs);       % one column per channel
+        psd = psd + nWin(k) * pxx(fMask, :)';
+    end
+    psd = psd / sum(nWin);
+    if opt.Progress
+        fprintf('PSD: %d of %d segments long enough, %d Welch windows.\n', numel(segF), numel(useSeg), sum(nWin));
+    end
+    return
+end
+
 if opt.detrend
     % detrend works down columns, and data is [channels x samples]: transpose so
     % each channel is detrended over time (detrend(data) removes a trend across

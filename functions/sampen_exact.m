@@ -1,7 +1,8 @@
-function [se, cnt] = sampen_exact(x, m, r, tau, route)
+function [se, cnt] = sampen_exact(x, m, r, tau, route, breaks)
 % sampen_exact  Sample entropy of one series from exact match counts.
 %
 %   [se, cnt] = sampen_exact(x, m, r, tau)
+%   [se, cnt] = sampen_exact(x, m, r, tau, [], breaks)
 %
 %   x   : vector (non-finite values are dropped)
 %   m   : embedding dimension
@@ -28,20 +29,35 @@ function [se, cnt] = sampen_exact(x, m, r, tau, route)
 %   pairs fit in 2 GB. Counts are integers: both routes give the counts of
 %   pdist(..., 'chebychev') <= r exactly.
 %   route (optional, for tests): 'auto' (default), 'sweep' or 'pairs'.
+%   breaks (optional): first sample of each new segment (epochs, boundaries).
+%   Templates then lie within one segment, and non-finite samples end the
+%   segment they fall in instead of being dropped; templates of every segment
+%   are compared with each other, so the counts are pooled over segments
+%   (Grandy et al. 2016). Without breaks the template sets, and the counts,
+%   are those of the whole series.
 %
 % Copyright (C) 2021-2026 Cedric Cannard. ASCENT EEGLAB plugin, GNU GPL v3 or later (see LICENSE).
 
 if nargin < 5 || isempty(route), route = 'auto'; end
+if nargin < 6, breaks = []; end
 cnt = zeros(1, 4);
 se  = NaN;
-x   = x(isfinite(x));
 x   = x(:);
-N   = numel(x);
-if N <= m + 1
-    return
+if isempty(breaks)
+    x = x(isfinite(x));
+    N = numel(x);
+    if N <= m + 1
+        return
+    end
+    sB = (1:N-(m-1)*tau).';     % starts of the templates of length m
+    isA = sB <= N - m*tau;       % those that also have length m+1
+else
+    N = numel(x);
+    [f, l] = segment_limits(N, breaks, isfinite(x).');
+    [sB, isA] = template_starts(f, l, m, tau);
 end
-Lm  = N - (m-1)*tau;            % templates of length m
-Lm1 = N - m*tau;                % templates of length m+1 (the first Lm1 of them)
+Lm  = numel(sB);                % templates of length m
+Lm1 = nnz(isA);                 % templates of length m+1
 if Lm < 2 || Lm1 < 2
     return
 end
@@ -50,12 +66,12 @@ pA = double(Lm1) * double(Lm1 - 1) / 2;
 fits = pB * 8 <= 2 * 1024^3;
 
 if strcmp(route, 'pairs')
-    [hB, hA] = all_pairs(x, Lm, Lm1, m, r, tau);
+    [hB, hA] = all_pairs(x, sB, isA, m, r, tau);
     [se, cnt] = finish(hA, pA, hB, pB);
     return
 end
 
-[xs, ord] = sort(x(1:Lm));
+[xs, ord] = sort(x(sB));
 
 % w(p): number of templates after p (in sorted order) whose first
 % coordinate is within r of xs(p)
@@ -71,9 +87,9 @@ end
 w = hi - (1:Lm).';
 
 if strcmp(route, 'auto') && fits && sum(w) > .4 / maxNumCompThreads * pB
-    [hB, hA] = all_pairs(x, Lm, Lm1, m, r, tau);
+    [hB, hA] = all_pairs(x, sB, isA, m, r, tau);
 else
-    [hB, hA] = sweep(x, ord, w, N, Lm1, m, r, tau);
+    [hB, hA] = sweep(x, sB(ord), isA(ord), w, N, m, r, tau);
 end
 [se, cnt] = finish(hA, pA, hB, pB);
 end
@@ -90,25 +106,26 @@ end
 end
 
 
-function [hB, hA] = all_pairs(x, Lm, Lm1, m, r, tau)
-hB = nnz(pdist(x((1:Lm).'  + (0:m-1)*tau), 'chebychev') <= r);
-hA = nnz(pdist(x((1:Lm1).' + (0:m)*tau),   'chebychev') <= r);
+function [hB, hA] = all_pairs(x, sB, isA, m, r, tau)
+hB = nnz(pdist(x(sB + (0:m-1)*tau),     'chebychev') <= r);
+hA = nnz(pdist(x(sB(isA) + (0:m)*tau), 'chebychev') <= r);
 end
 
 
-function [hB, hA] = sweep(x, ord, w, N, Lm1, m, r, tau)
-% Match counts over the pairs (p, p+k) of sorted positions, k <= w(p)
-Lm = numel(ord);
+function [hB, hA] = sweep(x, st, ok1, w, N, m, r, tau)
+% Match counts over the pairs (p, p+k) of sorted positions, k <= w(p).
+% st: template starts in sorted order; ok1: those with an (m+1)-th coordinate
+Lm = numel(st);
 
 % coordinates of each template in sorted order; the (m+1)-th coordinate of
 % templates that have none in dimension m+1 is a placeholder, masked by ok1
 Ys = zeros(Lm, m+1);
 for c = 0:m
-    idx = ord + c*tau;
+    idx = st + c*tau;
     idx(idx > N) = N;
     Ys(:, c+1) = x(idx);
 end
-ok1 = ord <= Lm1;
+Ys(~isfinite(Ys)) = 0;          % placeholders only (missing samples end segments)
 
 % first and last sorted position with w >= k, for every lag k
 kmax = max(w);

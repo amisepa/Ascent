@@ -43,6 +43,9 @@ function [RCMFE, scales] = compute_RCMFE(data, varargin)
 %                       raise it to 10^m with a larger m.
 %   'Parallel'        : true/false (default = true)
 %   'Progress'        : true/false (default = true)
+%   'Breaks'          : first sample of each new segment (epochs, boundaries;
+%                       default none). Each segment is coarse-grained on its own
+%                       and templates stay within a segment (pooled over segments).
 %
 % Outputs
 %   RCMFE  : [n_channels x numel(scales)] refined composite multiscale fuzzy entropy
@@ -88,6 +91,7 @@ p.addParameter('MinSamplesPerBin', 4,  @(x) isnumeric(x) && isscalar(x) && x>=1)
 p.addParameter('StableMinBins', 100,   @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('Parallel', true,       @(x) islogical(x) && isscalar(x));
 p.addParameter('Progress', true,       @(x) islogical(x) && isscalar(x));
+p.addParameter('Breaks', [],          @(x) isnumeric(x) && (isempty(x) || isvector(x)));
 p.parse(data, varargin{:});
 
 m            = p.Results.m;
@@ -103,6 +107,7 @@ minBinsHard  = p.Results.MinSamplesPerBin;
 minBinsStable = p.Results.StableMinBins;
 parallelMode = p.Results.Parallel;
 showProg     = p.Results.Progress;
+breaks       = p.Results.Breaks;
 
 if isstruct(data)
     X = double(data.data);
@@ -114,7 +119,8 @@ if size(X,1) > size(X,2)
 end
 [nch, nSamp] = size(X);
 
-maxS = floor(nSamp / max(1, minBinsHard));
+segLens = segment_lengths(nSamp, breaks);
+maxS = max_scale(segLens, minBinsHard);
 isSpread = ismember(lower(strtrim(coarseType)), {'sd','std','standard deviation','var','variance'});
 if isempty(scaleList)
     S = max(1, floor(nScales_req));
@@ -169,7 +175,7 @@ end
 % to the points of all offset series that enter the pool together
 pooledPts = zeros(1, numel(scales));
 for ii = 1:numel(scales)
-    pooledPts(ii) = pooled_points(nSamp, scales(ii), max(minBinsHard, m+1), m*(tau-1));
+    pooledPts(ii) = pooled_points(segLens, scales(ii), max(minBinsHard, m+1), m*(tau-1));
 end
 shortScale = pooledPts < minBinsStable;
 if all(shortScale)
@@ -227,24 +233,19 @@ if parallelMode && has_parallel()
         for ii = 1:numel(scales)
             if shortScale(ii), continue, end   % below StableMinBins: stays NaN
             s   = scales(ii);
-            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp);
+            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp, breaks);
 
             phi_m_all  = nan(1, s);
             phi_m1_all = nan(1, s);
 
             for off = 1:s
-                xoff = sig(off:end);
-                Loff = floor(numel(xoff) / s) * s;
-                nBins_off = Loff / s;
-
-                if nBins_off < max(minBinsHard, m+1)
+                [cg, cgBreaks] = coarse_segments(sig, s, coarseType, off, breaks);
+                if numel(cg) < max(minBinsHard, m+1)
                     continue
                 end
 
-                Y  = reshape(xoff(1:Loff), s, []);
-                cg = coarsegrain(Y, coarseType);
-
-                [~, pm, pm1] = fuzz_engine_raw(cg, m, r_s, n_exp, tau, 'exponential', false);
+                [~, pm, pm1] = fuzz_engine_raw(cg, m, r_s, n_exp, tau, 'exponential', false, ...
+                    [], [], 'local', cgBreaks);
                 phi_m_all(off)  = double(pm);
                 phi_m1_all(off) = double(pm1);
             end
@@ -270,24 +271,19 @@ else
         for ii = 1:numel(scales)
             if shortScale(ii), continue, end   % below StableMinBins: stays NaN
             s   = scales(ii);
-            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp);
+            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp, breaks);
 
             phi_m_all  = nan(1, s);
             phi_m1_all = nan(1, s);
 
             for off = 1:s
-                xoff = sig(off:end);
-                Loff = floor(numel(xoff) / s) * s;
-                nBins_off = Loff / s;
-
-                if nBins_off < max(minBinsHard, m+1)
+                [cg, cgBreaks] = coarse_segments(sig, s, coarseType, off, breaks);
+                if numel(cg) < max(minBinsHard, m+1)
                     continue
                 end
 
-                Y  = reshape(xoff(1:Loff), s, []);
-                cg = coarsegrain(Y, coarseType);
-
-                [~, pm, pm1] = fuzz_engine_raw(cg, m, r_s, n_exp, tau, 'exponential', false);
+                [~, pm, pm1] = fuzz_engine_raw(cg, m, r_s, n_exp, tau, 'exponential', false, ...
+                    [], [], 'local', cgBreaks);
                 phi_m_all(off)  = double(pm);
                 phi_m1_all(off) = double(pm1);
             end
@@ -336,10 +332,11 @@ function out = ternary(cond, a, b)
 if cond, out = a; else, out = b; end
 end
 
-function pts = pooled_points(nSamp, s, minHard, mTau)
+function pts = pooled_points(segLens, s, minHard, mTau)
 % Points pooled at scale s over the offset series that enter the average
-% (at least minHard points each), each counting n - m*(tau-1) = n - mTau
-nOff = floor((nSamp - (0:s-1)) / s);   % points per offset
+% (at least minHard points each), each counting n - m*(tau-1) = n - mTau per
+% segment. segLens: segment lengths (one: the number of samples)
+nOff = segment_bins(segLens, s + zeros(1, s), 1:s);   % points per offset
 nOff = nOff(nOff >= minHard);
-pts  = sum(max(0, nOff - mTau));
+pts  = sum(max(0, nOff - numel(segLens)*mTau));
 end

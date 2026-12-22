@@ -40,6 +40,9 @@ function [CMFE, scales] = compute_CMFE(data, varargin)
 %                       raise it to 10^m with a larger m.
 %   'Parallel'        : true/false (default = true)
 %   'Progress'        : true/false (default = true)
+%   'Breaks'          : first sample of each new segment (epochs, boundaries;
+%                       default none). Each segment is coarse-grained on its own
+%                       and templates stay within a segment (pooled over segments).
 %
 % Outputs
 %   CMFE   : [n_channels x numel(scales)] composite multiscale fuzzy entropy
@@ -85,6 +88,7 @@ p.addParameter('MinSamplesPerBin', 4,  @(x) isnumeric(x) && isscalar(x) && x>=1)
 p.addParameter('StableMinBins', 100,   @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('Parallel', true,       @(x) islogical(x) && isscalar(x));
 p.addParameter('Progress', true,       @(x) islogical(x) && isscalar(x));
+p.addParameter('Breaks', [],          @(x) isnumeric(x) && (isempty(x) || isvector(x)));
 p.parse(data, varargin{:});
 
 m            = p.Results.m;
@@ -101,12 +105,14 @@ minBinsHard  = p.Results.MinSamplesPerBin;
 minBinsStable = p.Results.StableMinBins;
 parallelMode = p.Results.Parallel;
 showProg     = p.Results.Progress;
+breaks       = p.Results.Breaks;
 
 if isstruct(data), X = double(data.data); else, X = double(data); end
 if size(X,1) > size(X,2), X = X.'; end
 [nch, nSamp] = size(X);
 
-maxS = floor(nSamp / max(1, minBinsHard));
+segLens = segment_lengths(nSamp, breaks);
+maxS = max_scale(segLens, minBinsHard);
 isSpread = ismember(lower(strtrim(coarseType)), {'sd','std','standard deviation','var','variance'});
 if isempty(scaleList)
     S = max(1, floor(nScales_req));
@@ -160,8 +166,8 @@ end
 % CMFE averages the FuzzEn of the s offset series, so every one of them must
 % reach StableMinBins; the last offset has the shortest series. A series of
 % n points counts n - m*(tau-1): its m+1 templates (n - m*tau) plus m.
-minPts     = minBinsStable + m*(tau-1);
-shortScale = floor((nSamp - scales + 1) ./ scales) < minPts;
+minPts     = minBinsStable + numel(segLens)*m*(tau-1);
+shortScale = segment_bins(segLens, scales, scales) < minPts;   % the last offset has the fewest
 if all(shortScale)
     warning('compute_CMFE:AllScalesShort', ...
         'No entropy value: %d samples, while scale %d needs at least %d (StableMinBins %d, m %g, tau %g).', ...
@@ -205,20 +211,15 @@ if parallelMode && has_parallel()
         for ii = 1:numel(scales)
             if shortScale(ii), continue, end   % below StableMinBins: stays NaN
             s   = scales(ii);
-            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp);
+            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp, breaks);
 
             fe_vals = nan(1, s);
             for off = 1:s
-                xoff = sig(off:end);
-                Loff = floor(numel(xoff) / s) * s;
-                nBins_off = Loff / s;
-                if nBins_off < max(minBinsHard, m+1), continue; end
-
-                Y  = reshape(xoff(1:Loff), s, []);
-                cg = coarsegrain(Y, coarseType);
+                [cg, cgBreaks] = coarse_segments(sig, s, coarseType, off, breaks);
+                if numel(cg) < max(minBinsHard, m+1), continue; end
 
                 [fe, ~, ~] = fuzz_engine_raw(cg, m, r_s, n_exp, tau, ...
-                    'exponential', false, 2000, 2.0, modeType);
+                    'exponential', false, 2000, 2.0, modeType, cgBreaks);
                 fe_vals(off) = double(fe);
             end
 
@@ -237,20 +238,15 @@ else
         for ii = 1:numel(scales)
             if shortScale(ii), continue, end   % below StableMinBins: stays NaN
             s   = scales(ii);
-            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp);
+            r_s = scale_tolerance(sig, s, coarseType, r, zNorm, minBinsHard, m, n_exp, breaks);
 
             fe_vals = nan(1, s);
             for off = 1:s
-                xoff = sig(off:end);
-                Loff = floor(numel(xoff) / s) * s;
-                nBins_off = Loff / s;
-                if nBins_off < max(minBinsHard, m+1), continue; end
-
-                Y  = reshape(xoff(1:Loff), s, []);
-                cg = coarsegrain(Y, coarseType);
+                [cg, cgBreaks] = coarse_segments(sig, s, coarseType, off, breaks);
+                if numel(cg) < max(minBinsHard, m+1), continue; end
 
                 [fe, ~, ~] = fuzz_engine_raw(cg, m, r_s, n_exp, tau, ...
-                    'exponential', false, 2000, 2.0, modeType);
+                    'exponential', false, 2000, 2.0, modeType, cgBreaks);
                 fe_vals(off) = double(fe);
             end
 

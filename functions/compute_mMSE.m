@@ -55,6 +55,14 @@ function [mse, scales, info] = compute_mMSE(data, varargin)
 %             pairs of each dimension, as in compute_SampEn.
 %   'average' SampEn of each starting point, then averaged (composite MSE).
 %
+% Breaks (default none): first sample of each new segment (epochs,
+%   boundaries). For the whole-recording value, each segment is filtered (or
+%   coarse-grained) on its own, starting points and templates stay within a
+%   segment, and the match counts are pooled over segments (Grandy et al.
+%   2016). Segments shorter than 2*(m+2) samples are left out. Short epochs
+%   widen the FIR transition (the filter must fit the epoch). Time windows
+%   (TimeWin) still run over the joined segments.
+%
 % StableMinBins (default 100): an entropy, of the whole recording or of a
 %   time window, is reported only when the series it is estimated from has
 %   enough points; below it the value is NaN, with a warning. A series of n
@@ -114,6 +122,7 @@ p.addParameter('Progress',       true, @(x) islogical(x) && isscalar(x));
 p.addParameter('TimeWin',          10, @(x) isempty(x) || (isnumeric(x) && isscalar(x) && x>0));
 p.addParameter('TimeStep',         [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) && x>0));
 p.addParameter('TimeOnly',      false, @(x) islogical(x) && isscalar(x));
+p.addParameter('Breaks',           [], @(x) isnumeric(x) && (isempty(x) || isvector(x)));
 p.parse(varargin{:});
 o = p.Results;
 o.filter_mode = lower(o.filter_mode);
@@ -152,6 +161,8 @@ end
 
 doTime = ~isempty(o.TimeWin);
 [nChan, nSamp] = size(dat);
+[o.segF, o.segL] = segment_limits(nSamp, o.Breaks);   % one segment without breaks
+segLens = o.segL - o.segF + 1;
 ct = parse_coarse_type(o.coarsing);
 
 % -------- Time grid
@@ -180,7 +191,7 @@ end
 % scaleVals holds the scale factors used: 2:S by default (S is the maximum
 % scale value, inclusive), or the 'scales' list. All arrays have one entry
 % per element of scaleVals, in the same order.
-maxS = floor(nSamp / o.MinSamplesPerBin);
+maxS = max_scale(segLens, o.MinSamplesPerBin);   % floor(nSamp / MinSamplesPerBin) for one segment
 if isempty(o.scales)
     S = max(2, floor(o.num_scales));   % enforce minimum of 2 so at least scale 2 exists
     if S > maxS
@@ -310,9 +321,9 @@ for ch = 1:nChan
     end
 end
 
-% A channel with no usable samples gives NaN and does not stop the others
-% (the filters need finite input)
-badChan = any(~isfinite(dat), 2);
+% A channel with no usable samples, or a flat one, gives NaN and does not stop
+% the others (the filters need finite input)
+badChan = any(~isfinite(dat), 2) | ~(max(dat, [], 2) > min(dat, [], 2));
 dat(badChan,:) = 0;
 
 % =========================================================================
@@ -428,24 +439,25 @@ feff     = o.Fs / s;
 
 % ---- Costa coarse-graining, one starting point
 if strcmp(o.filter_mode,'none')
-    [CG, nBins] = coarsegrain_stat(dat, s, ct);
+    [CG, nBins, cgB] = coarsegrain_segments(dat, s, ct, o.segF, o.segL);
     cg_len_s    = nBins;
+    nSeg        = numel(cgB) + 1;
     % StableMinBins counts n - m*(tau-1) points: the m+1 templates plus m
-    if nBins >= max([o.MinSamplesPerBin, o.m+1, o.StableMinBins + o.m*(o.tau-1)])
+    if nBins >= max([o.MinSamplesPerBin, o.m+1, o.StableMinBins + nSeg*o.m*(o.tau-1)])
         % Scale-wise r: normalize CG to unit variance per channel
         CG_std = std(CG, 0, 2);
         CG_std(CG_std < 1e-10) = 1;
         CG = CG ./ CG_std;
         if ~o.TimeOnly
             for ch = 1:nChan
-                mse_s(ch) = sampen(CG(ch,:), o);
+                mse_s(ch) = sampen(CG(ch,:), o, cgB);
             end
         end
         if doTime
             [mseslice, short(2)] = time_windows_one_scale(CG, feff, o, nTOI, tCenters);
         end
     else
-        note  = sprintf('nBins=%d (<%d)', nBins, max([o.MinSamplesPerBin, o.m+1, o.StableMinBins + o.m*(o.tau-1)]));
+        note  = sprintf('nBins=%d (<%d)', nBins, max([o.MinSamplesPerBin, o.m+1, o.StableMinBins + nSeg*o.m*(o.tau-1)]));
         short = [~o.TimeOnly, doTime];   % windows are shorter still
     end
     return
@@ -456,15 +468,19 @@ if size(dat,2) < 2*(o.m + 2)
     note = sprintf('%d samples are too few to filter', size(dat,2));
     return
 end
-nBins_eff = floor(size(dat,2)/s);   % filtering keeps the length
-cg_len_s  = nBins_eff;
+nBins_cont = floor(size(dat,2)/s);   % filtering keeps the length (time windows)
+segLens    = o.segL - o.segF + 1;
+useSeg     = segLens >= 2*(o.m + 2);  % segments long enough to filter
+nSeg       = nnz(useSeg);
+nBins_eff  = sum(floor(segLens(useSeg) / s));   % points per start, pooled over segments
+cg_len_s   = nBins_eff;
 
 % StableMinBins: 'pooled' sums the counts of the s starting points before
 % the log, so their points count together; 'average' needs it per start.
 % Each start of n points counts n - m*(tau-1): its m+1 templates plus m.
 % Checked before filtering: a scale too short for the whole recording is
 % too short for any time window as well.
-nPtsStart = max(0, nBins_eff - o.m*(o.tau-1));
+nPtsStart = max(0, nBins_eff - nSeg*o.m*(o.tau-1));
 if strcmp(o.StartPoints,'pooled')
     nPts = s * nPtsStart;
 else
@@ -476,19 +492,22 @@ if nPts < o.StableMinBins
     return
 end
 
-if strcmp(o.FilterType,'butter')
-    Y = butter_zero_phase(dat, band(2), o.Fs, o.PadLen, o.ButterOrder);
-else
-    Y = fir_zero_phase(dat, band, o.Fs, o.PadLen);
+if numel(o.segF) == 1
+    Y = filter_one(dat, band, o);
+else   % each segment on its own; those too short to filter stay NaN
+    Y = nan(size(dat));
+    for k = find(useSeg(:).')
+        Y(:, o.segF(k):o.segL(k)) = filter_one(dat(:, o.segF(k):o.segL(k)), band, o);
+    end
 end
 % Scale-wise r: normalize filtered signal to unit variance per
 % channel so r is relative to scale-specific SD (Kosciessa 2020)
-Y_std = std(Y, 0, 2);
+Y_std = std(Y, 0, 2, 'omitnan');
 Y_std(Y_std < 1e-10) = 1;
 Y = Y ./ Y_std;
 
 pbw_guard = band(2) - band(1);
-tw_guess  = max(0.15*max(pbw_guard,eps), o.Fs/size(Y,2));
+tw_guess  = max(0.15*max(pbw_guard,eps), o.Fs/min(segLens(useSeg)));
 if pbw_guard < 2*tw_guess
     note = sprintf('FIR band too narrow (pbw=%.4g Hz < 2*tw=%.4g Hz)', pbw_guard, tw_guess);
     return
@@ -502,9 +521,10 @@ if ~o.TimeOnly
     vals = nan(nChan, s);
     cnt  = zeros(nChan, 4);
     for is = 1:s
-        CG = Y(:, is:s:is+(nBins_eff-1)*s);
+        [idx, cgB] = start_points(o.segF(useSeg), o.segL(useSeg), s, is);
+        CG = Y(:, idx);
         for ch = 1:nChan
-            [vals(ch,is), c] = sampen(CG(ch,:), o);
+            [vals(ch,is), c] = sampen(CG(ch,:), o, cgB);
             cnt(ch,:) = cnt(ch,:) + c;
         end
     end
@@ -516,13 +536,52 @@ if ~o.TimeOnly
 end
 
 if doTime
-    [mseslice, short(2)] = time_windows_filtskip_one_scale(Y, s, nBins_eff, feff, o, nTOI, tCenters);
+    [mseslice, short(2)] = time_windows_filtskip_one_scale(Y, s, nBins_cont, feff, o, nTOI, tCenters);
 end
 end
 
-function [se, cnt] = sampen(x, o)
-% SampEn of an already normalized series (r is an absolute bound here)
-[se, cnt] = sampen_exact(x, o.m, o.r, o.tau);   % = compute_SampEn with 'ZScore', false
+function [se, cnt] = sampen(x, o, breaks)
+% SampEn of an already normalized series (r is an absolute bound here);
+% breaks: first point of each new segment (templates stay within one)
+if nargin < 3, breaks = []; end
+[se, cnt] = sampen_exact(x, o.m, o.r, o.tau, [], breaks);   % = compute_SampEn with 'ZScore', false
+end
+
+function Y = filter_one(X, band, o)
+if strcmp(o.FilterType,'butter')
+    Y = butter_zero_phase(X, band(2), o.Fs, o.PadLen, o.ButterOrder);
+else
+    Y = fir_zero_phase(X, band, o.Fs, o.PadLen);
+end
+end
+
+function [idx, cgB] = start_points(first, last, s, is)
+% Every s-th sample from the is-th sample of each segment (floor(len/s)
+% points per segment, as for one series), joined; cgB: first point of each
+% new segment in idx
+n = floor((last - first + 1) / s);
+parts = arrayfun(@(f, k) f + is - 1 + (0:k-1)*s, first(:).', n(:).', 'UniformOutput', false);
+idx = [parts{:}];
+cgB = unique(cumsum(n(1:end-1)) + 1);
+cgB = cgB(cgB >= 2 & cgB <= numel(idx));
+end
+
+function [CG, nBins, cgB] = coarsegrain_segments(Y, s, ct, first, last)
+% coarsegrain_stat of each segment, joined; cgB: first point of each new segment
+if numel(first) == 1
+    [CG, nBins] = coarsegrain_stat(Y, s, ct);
+    cgB = [];
+    return
+end
+parts = cell(1, numel(first));
+n = zeros(1, numel(first));
+for k = 1:numel(first)
+    [parts{k}, n(k)] = coarsegrain_stat(Y(:, first(k):last(k)), s, ct);
+end
+CG = [parts{:}];
+nBins = sum(n);
+cgB = unique(cumsum(n(1:end-1)) + 1);
+cgB = cgB(cgB >= 2 & cgB <= nBins);
 end
 
 function se = pooled_sampen(cnt)

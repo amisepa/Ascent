@@ -9,7 +9,8 @@ function [measType, chanlist, tau, m, coarseType, nScales, extraParams, n, vis, 
 %   GUI #2b (MS/fuzzy)  : tau, m, coarse-graining, scale factors, fuzzy power
 %   GUI #2d (EnvDFA, Irreversibility, Attractor) : frequency bands, or lags in ms
 %   GUI #2c (Aperiodic) : PSD settings, aperiodic fitting, correction toggle,
-%                         time-resolved toggle
+%                         time-resolved toggle, background under the alpha power
+%                         (specparam model or censored power law)
 %
 % X / Cancel on any GUI aborts and returns measType = [].
 %
@@ -260,6 +261,7 @@ end
 if strcmpi(measType, 'Aperiodic')
 
     apModes  = {'Fixed (default)' 'Knee'};
+    bgModes  = {'specparam model (default)' 'Censored power law'};
 
     % Callback on the mode popupmenu: the aperiodic correction is available
     % in both modes (knee mode uses the full Lorentzian model), so the
@@ -267,7 +269,7 @@ if strcmpi(measType, 'Aperiodic')
     apModeCallback = [ ...
         'apVal = get(gcbo,''value''); ' ...
         'hCB = findobj(gcbf,''style'',''checkbox''); ' ...
-        'correctCB = hCB(arrayfun(@(h) ~isempty(strfind(get(h,''string''),''Subtract'')),hCB)); ' ...
+        'correctCB = hCB(arrayfun(@(h) ~isempty(strfind(get(h,''string''),''Divide'')),hCB)); ' ...
         'set(correctCB,''enable'',''on''); ' ];
 
     uigeomAP = { [1] ...
@@ -275,7 +277,8 @@ if strcmpi(measType, 'Aperiodic')
                  [1] [1] ...
                  [0.55 0.45] [0.55 0.45] [0.55 0.45] [0.55 0.45] [0.55 0.45] [0.55 0.45] ...
                  [1] [1] [1] ...
-                 [1] [1] [1] };
+                 [1] [1] [1] ...
+                 [1] [1] [0.55 0.45] [0.55 0.45] [0.55 0.45] };
 
     uilistAP = {
         % --- PSD settings ---
@@ -312,7 +315,7 @@ if strcmpi(measType, 'Aperiodic')
         % --- Correction ---
         {}
         {'style' 'text'     'string' 'Aperiodic correction' 'fontweight' 'bold' 'fontsize' 12}
-        {'style' 'checkbox' 'string' 'Subtract aperiodic component from PSD' ...
+        {'style' 'checkbox' 'string' 'Divide the PSD by the aperiodic background (ratio)' ...
          'value' 1 'fontweight' 'normal'}
 
         % --- Time-resolved ---
@@ -320,6 +323,19 @@ if strcmpi(measType, 'Aperiodic')
         {'style' 'text'     'string' 'Time-resolved aperiodic fit (SPRiNT)' 'fontweight' 'bold' 'fontsize' 12}
         {'style' 'checkbox' 'string' 'Compute' ...
          'value' 0 'fontweight' 'normal'}
+
+        % --- Background under the alpha power (both rules are saved) ---
+        {}
+        {'style' 'text' 'string' 'Background under alpha power (subtracted and divided)' 'fontweight' 'bold' 'fontsize' 12}
+
+        {'style' 'text' 'string' 'Background:'}
+        {'style' 'popupmenu' 'string' bgModes 'value' 1}
+
+        {'style' 'text' 'string' 'Censored fit range (Hz):'}
+        {'style' 'edit' 'string' '2 45'}
+
+        {'style' 'text' 'string' 'Left out of the fit (Hz):'}
+        {'style' 'edit' 'string' '6 16' 'tooltipstring' '6 25 also leaves out the alpha harmonic (a check)'}
         };
 
     paramAP = inputgui(uigeomAP, uilistAP, 'pophelp(''ascent_compute'')', ...
@@ -342,6 +358,10 @@ if strcmpi(measType, 'Aperiodic')
     peakWidths   = str2num(paramAP{8});                         %#ok<ST2NM>
     correctAP    = logical(paramAP{9});
     timeResolved = logical(paramAP{10});
+    bgOpts       = {'specparam' 'censored'};
+    apBackground = bgOpts{paramAP{11}};
+    bgFitRange   = str2num(paramAP{12});                        %#ok<ST2NM>
+    bgCensor     = str2num(paramAP{13});                        %#ok<ST2NM>
 
     % Pack into struct for ascent_get_params
     extraParams.freqRange            = psdFreqRange;
@@ -356,6 +376,9 @@ if strcmpi(measType, 'Aperiodic')
     extraParams.peakWidthLimits      = peakWidths;
     extraParams.correctAperiodic     = correctAP;
     extraParams.timeResolved         = timeResolved;
+    extraParams.apBackground         = apBackground;
+    extraParams.bgFitRange           = bgFitRange;
+    extraParams.bgCensor             = bgCensor;
     extraParams.slidWinSec           = 2;
     extraParams.slidOverlap          = 0.5;
     extraParams.slidNAvg             = 5;

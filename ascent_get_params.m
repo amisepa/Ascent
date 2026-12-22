@@ -78,8 +78,13 @@ function [p, EEG] = ascent_get_params(EEG, varargin)
 %     p.minPeakHeight  min peak height above aperiodic (log)  (default: 0.05)
 %     p.peakThreshold  peak detection threshold (SDs)         (default: 2.0)
 %     p.peakWidthLimits [min max] peak width in Hz            (default: [1 12])
-%     p.correctAperiodic subtract aperiodic model from PSD    (default: true)
+%     p.correctAperiodic save the PSD divided by the aperiodic background
+%                      (corrected PSD, ratio: lambda = 1)     (default: true)
 %     p.alphaBand      [fMin fMax] Hz for saved alpha power   (default: [8 13])
+%     p.apBackground   background under the alpha power and the corrected PSD:
+%                      'specparam' | 'censored'               (default: 'specparam')
+%     p.bgFitRange     censored fit range [fMin fMax] Hz      (default: [2 45])
+%     p.bgCensor       window(s) left out of it, one row each (default: [6 16])
 %     p.timeResolved   sliding-window aperiodic fit           (default: false)
 %
 %   Spectral covariates (every measure except Aperiodic):
@@ -141,6 +146,9 @@ p.peakThreshold    = [];
 p.peakWidthLimits  = [];
 p.correctAperiodic = [];
 p.alphaBand        = [];
+p.apBackground     = [];
+p.bgFitRange       = [];
+p.bgCensor         = [];
 p.timeResolved     = [];
 p.slidWinSec       = [];
 p.slidOverlap      = [];
@@ -185,6 +193,11 @@ if isempty(varargin) || (numel(varargin) == 1 && isempty(varargin{1}))
         p.peakThreshold    = extraParams.peakThreshold;
         p.peakWidthLimits  = extraParams.peakWidthLimits;
         p.correctAperiodic = extraParams.correctAperiodic;
+        if isfield(extraParams, 'apBackground')
+            p.apBackground = extraParams.apBackground;
+            p.bgFitRange   = extraParams.bgFitRange;
+            p.bgCensor     = extraParams.bgCensor;
+        end
         p.timeResolved     = extraParams.timeResolved;
         p.slidWinSec       = extraParams.slidWinSec;
         p.slidOverlap      = extraParams.slidOverlap;
@@ -268,6 +281,9 @@ else
             case 'peakwidthlimits',  p.peakWidthLimits  = double(val);
             case 'correctaperiodic', p.correctAperiodic = logical(val);
             case 'alphaband',        p.alphaBand        = double(val);
+            case 'apbackground',     p.apBackground     = lower(char(val));
+            case 'bgfitrange',       p.bgFitRange       = double(val);
+            case 'bgcensor',         p.bgCensor         = double(val);
             case 'timeresolved',     p.timeResolved     = logical(val);
             case 'slidwinsec',       p.slidWinSec       = double(val);
             case 'slidoverlap',      p.slidOverlap      = double(val);
@@ -489,6 +505,23 @@ if strcmpi(p.measure, 'aperiodic') || p.spectralCovariates
     if isempty(p.peakWidthLimits),  p.peakWidthLimits  = [1 12];       end
     if isempty(p.correctAperiodic), p.correctAperiodic = true;         end
     if isempty(p.alphaBand),        p.alphaBand        = [8 13];       end
+    if isempty(p.apBackground),     p.apBackground     = 'specparam';  end
+    if isempty(p.bgFitRange),       p.bgFitRange       = [2 45];       end
+    if isempty(p.bgCensor) && ~isequal(size(p.bgCensor), [0 2]), p.bgCensor = [6 16]; end
+    if ~any(strcmpi(p.apBackground, {'specparam', 'censored'}))
+        error('''apbackground'' must be ''specparam'' or ''censored''.');
+    end
+    if numel(p.bgFitRange) ~= 2 || p.bgFitRange(1) >= p.bgFitRange(2) || p.bgFitRange(1) <= 0
+        error('''bgfitrange'' must be [fMin fMax] Hz with 0 < fMin < fMax.');
+    end
+    if ~isempty(p.bgCensor) && (size(p.bgCensor, 2) ~= 2 || any(p.bgCensor(:,1) >= p.bgCensor(:,2)))
+        error('''bgcensor'' must be [lo hi] Hz, one row per window.');
+    end
+    if strcmpi(p.apBackground, 'censored') && ...
+            (p.alphaBand(1) < p.bgFitRange(1) || p.alphaBand(2) > p.bgFitRange(2))
+        warning('The alpha band [%g %g] Hz lies outside the censored fit range [%g %g] Hz.', ...
+            p.alphaBand, p.bgFitRange);
+    end
     if isempty(p.timeResolved),     p.timeResolved     = false;        end
     if isempty(p.slidWinSec),       p.slidWinSec       = 2;            end
     if isempty(p.slidOverlap),      p.slidOverlap      = 0.5;          end

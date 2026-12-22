@@ -30,6 +30,11 @@ function [D, SD, info] = compute_HigFracDim(data, varargin)
 %                    (default 4, counted among the k of 'K' when given).
 %                    With fewer, the slope comes from OLS and
 %                    info.flags.fewScales = true; with fewer than 2, NaN.
+%     'Breaks'     : first sample of each new segment (epochs, boundaries;
+%                    default none). L(k) is computed in each segment at least
+%                    2*max(k) samples long and averaged, weighted by the
+%                    segment's length, before the fit; curves never cross a
+%                    segment limit.
 %
 % Outputs
 %   D   : Higuchi FD per channel [n_channels x 1], expected range [1, 2]
@@ -80,6 +85,7 @@ p.addParameter('RobustFit', 'theilsen', @(s) ischar(s) || isstring(s));
 p.addParameter('Parallel',  true,       @(x) islogical(x) && isscalar(x));
 p.addParameter('Progress',  true,       @(x) islogical(x) && isscalar(x));
 p.addParameter('MinScales', 4,          @(x) isnumeric(x) && isscalar(x) && x >= 2);
+p.addParameter('Breaks',    [],         @(x) isnumeric(x) && (isempty(x) || isvector(x)));
 p.parse(data, varargin{:});
 opts = p.Results;
 
@@ -189,6 +195,34 @@ function [dimension, standard_dev, out] = higuchi_single(sig, opts)
 
 sig = sig(:).';
 N   = numel(sig);
+kVals = opts.kVals;
+
+% Segments (epochs, boundaries): L(k) of each, averaged by length
+if ~isempty(opts.Breaks)
+    [f, l] = segment_limits(N, opts.Breaks, isfinite(sig));
+    use = l - f + 1 >= 2 * max(kVals);
+    if ~any(use)
+        dimension = NaN; standard_dev = NaN;
+        out = make_empty_out(opts, 'tooShort');
+        return
+    end
+    x = sig(isfinite(sig));
+    if (max(x) - min(x)) < eps
+        dimension = NaN; standard_dev = NaN;
+        out = make_empty_out(opts, 'constant');
+        return
+    end
+    f = f(use); l = l(use);
+    Lseg = nan(numel(kVals), numel(f));
+    for j = 1:numel(f)
+        Lseg(:, j) = curve_lengths(sig(f(j):l(j)), kVals);
+    end
+    wt = (l - f + 1);
+    ok = isfinite(Lseg) & Lseg > 0;
+    Lk = sum(Lseg .* ok .* wt, 2, 'omitnan') ./ sum(ok .* wt, 2);   % NaN where no segment has a value
+    [dimension, standard_dev, out] = higuchi_fit(Lk, opts);
+    return
+end
 
 % Remove non-finite samples (should be rare in cleaned EEG)
 if any(~isfinite(sig))
@@ -197,7 +231,6 @@ if any(~isfinite(sig))
 end
 
 % Guard: signal too short to support the largest k
-kVals = opts.kVals;
 if N < 2 * max(kVals)
     dimension = NaN; standard_dev = NaN;
     out = make_empty_out(opts, 'tooShort');
@@ -211,7 +244,14 @@ if (max(sig) - min(sig)) < eps
     return
 end
 
+Lk = curve_lengths(sig, kVals);
+[dimension, standard_dev, out] = higuchi_fit(Lk, opts);
+end
+
+
+function Lk = curve_lengths(sig, kVals)
 %% Core Higuchi algorithm (Higuchi 1988, equations 1-3)
+N  = numel(sig);
 Lk = nan(numel(kVals), 1);
 
 for ik = 1:numel(kVals)
@@ -230,7 +270,11 @@ for ik = 1:numel(kVals)
         Lk(ik) = mean(Lm(valid_m));
     end
 end
+end
 
+
+function [dimension, standard_dev, out] = higuchi_fit(Lk, opts)
+kVals = opts.kVals;
 % Valid k values for regression (indices into kVals)
 validK = find(isfinite(Lk) & Lk > 0);
 if numel(validK) < 2

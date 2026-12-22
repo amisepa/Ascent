@@ -164,7 +164,7 @@ else
         proj_osc = safelog10(w2*ap.osc(ic_top));
         unitLbl  = 'log_{10} \muV^2/Hz';
         ttlRaw   = sprintf('IC%d alpha (%s) - raw',       ic_top, bandStr);
-        ttlCor   = sprintf('IC%d alpha (%s) - corrected', ic_top, bandStr);
+        ttlCor   = sprintf('IC%d alpha (%s) - 1/f subtracted', ic_top, bandStr);
         if ~isempty(ap.osc) && isfinite(ap.osc(ic_top)) && ap.osc(ic_top) > 0
             fprintf(['Top IC (max exponent): IC%d  alpha %.3g -> %.3g uV^2/Hz ' ...
                      '(%.0f%% of alpha-band power was aperiodic)\n'], ...
@@ -179,7 +179,7 @@ else
         proj_osc = safelog10(ap.osc);
         unitLbl  = 'log_{10} \muV^2/Hz';
         ttlRaw   = sprintf('Alpha power (%s) - raw',       bandStr);
-        ttlCor   = sprintf('Alpha power (%s) - corrected', bandStr);
+        ttlCor   = sprintf('Alpha power (%s) - 1/f subtracted', bandStr);
     end
 
     % One colour scale across both panels

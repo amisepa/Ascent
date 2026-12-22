@@ -24,6 +24,10 @@ function FuzzEn = compute_FuzzEn(data, varargin)
 %   'pdistMaxGB': max temporary GB allowed for pdist path (default = 2.0)
 %   'Parallel'  : true/false, parfor over channels when available (default = true)
 %   'Progress'  : true/false, print progress (default = true)
+%   'Breaks'    : first sample of each new segment (epochs, boundaries; default
+%                 = none). Templates then stay within a segment and the counts
+%                 are pooled over all segments (Grandy et al. 2016): one value
+%                 per channel for epoched data, without the joins.
 %
 % Output
 %   FuzzEn    : [n_channels x 1] Fuzzy Entropy values
@@ -56,6 +60,7 @@ p.addParameter('BlockSize', 2000,         @(x) isnumeric(x) && isscalar(x) && x 
 p.addParameter('pdistMaxGB', 2.0,         @(x) isnumeric(x) && isscalar(x) && x > 0);
 p.addParameter('Parallel', true,          @(x) islogical(x) && isscalar(x));
 p.addParameter('Progress', true,          @(x) islogical(x) && isscalar(x));
+p.addParameter('Breaks', [],              @(x) isnumeric(x) && (isempty(x) || isvector(x)));
 p.parse(data, varargin{:});
 
 m            = p.Results.m;
@@ -69,6 +74,7 @@ blockSize    = p.Results.BlockSize;
 pdistMaxGB   = p.Results.pdistMaxGB;
 parallelMode = p.Results.Parallel;
 showProgress = p.Results.Progress;
+breaks       = p.Results.Breaks;
 
 if size(data,1) > size(data,2)
     data = data.';
@@ -109,14 +115,14 @@ end
 if parallelMode && has_parallel()
     parfor iChan = 1:nchan
         [fe, ~, ~] = fuzz_engine_raw(data(iChan,:), m, r, n_exp, tau, ...
-            kernelType, doNormalize, blockSize, pdistMaxGB, modeType);
+            kernelType, doNormalize, blockSize, pdistMaxGB, modeType, breaks);
         FuzzEn(iChan) = fe;
         if useDQ, send(dq, 1); end
     end
 else
     for iChan = 1:nchan
         [fe, ~, ~] = fuzz_engine_raw(data(iChan,:), m, r, n_exp, tau, ...
-            kernelType, doNormalize, blockSize, pdistMaxGB, modeType);
+            kernelType, doNormalize, blockSize, pdistMaxGB, modeType, breaks);
         FuzzEn(iChan) = fe;
 
         if ~isempty(hWB) && isvalid(hWB)
@@ -134,6 +140,9 @@ else
         end
     end
 end
+
+% A flat channel, or one without finite samples, has no entropy: NaN, not 0
+FuzzEn(~(max(data, [], 2) > min(data, [], 2))) = NaN;
 
     function notifyProgress(~)
         nDone = nDone + 1;

@@ -221,6 +221,23 @@ classdef test_temporal_structure < matlab.unittest.TestCase
             tc.verifyTrue(all(isnan(p(2,:))) && all(isfinite(p([1 3],:)), 'all'));
         end
 
+        function flat_channels_have_no_entropy(tc)
+            % a flat channel used to give SampEn, FuzzEn and mMSE 0 (perfectly regular)
+            x = randn(3, 2000); x(2,:) = 4;
+            tc.verifyEqual(isnan(compute_SampEn(x, 'Parallel', false, 'Progress', false)), [false; true; false]);
+            tc.verifyEqual(isnan(compute_FuzzEn(x, 'Parallel', false, 'Progress', false)), [false; true; false]);
+            evalc('v = compute_mMSE(x, ''Fs'', 256, ''scales'', 1:3, ''Parallel'', false, ''Progress'', false);');
+            tc.verifyTrue(all(isnan(v(2,:))) && all(isfinite(v([1 3],:)), 'all'));
+        end
+
+        function flat_channel_has_no_aperiodic_fit(tc)
+            EEG = toy_dataset(tc, 60); EEG.data(2,:) = 1;
+            [~, E] = evalc_compute(EEG, 'measure', 'Aperiodic', 'vis', false, 'progress', false, ...
+                'save', 'never', 'spectralcovariates', false);
+            d = E.ascent.Aperiodic.data;
+            tc.verifyEqual(isnan([d.exponent(:) d.offset(:)]), repmat([false; true; false], 1, 2));
+        end
+
         function ica_domain(tc)
             EEG = toy_dataset(tc, 60);
             EEG.icaweights = eye(3); EEG.icasphere = eye(3); EEG.icawinv = eye(3);

@@ -147,7 +147,7 @@ end
 
 %% ---- group data: channel order shared by Figs. 6, 7, 10, 11 ----
 addpath(genpath(statRoot));
-data_path = 'C:\Users\ccann\Documents\biosemi_data';
+data_path = fullfile(fileparts(fileparts(root)), 'biosemi_data');   % the group data: edit for your setup
 S = load(fullfile(data_path, 'ascent_outputs_EC_sd_new.mat'), 'chanlocs');
 chanlocs = S.chanlocs;
 desired_order = {'Fp1','FPz','FP2','AF7','AF3','AFz','AF4','AF8','F7','F5','F3','F1','Fz','F2','F4','F6','F8', ...

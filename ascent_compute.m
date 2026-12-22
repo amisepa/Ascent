@@ -133,21 +133,39 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %     'minpeakheight'    - Min peak height above aperiodic (default: 0.05)
 %     'peakthreshold'    - Peak detection threshold in SDs (default: 2.0)
 %     'peakwidthlimits'  - [min max] peak width in Hz (default: [1 12])
-%     'correctaperiodic' - Subtract aperiodic model from PSD, logical (default: true)
-%                          In knee mode the full Lorentzian model is removed.
+%     'correctaperiodic' - Save the corrected PSD: the PSD divided by the aperiodic
+%                          background (a ratio, the lambda = 1 rule), logical
+%                          (default: true). In knee mode the full Lorentzian model.
 %     'alphaband'        - [fMin fMax] Hz for the saved alpha power (default: [8 13])
+%     'apbackground'     - Background b under the alpha power and the corrected PSD:
+%                          'specparam' (default: the aperiodic model of the fit
+%                          above) or 'censored': a power law fitted over
+%                          'bgfitrange' with 'bgcensor' left out, by Whittle
+%                          deviance (see compute_CensoredFit). The exponent and
+%                          offset saved and plotted always come from specparam.
+%     'bgfitrange'       - [fMin fMax] Hz of the censored fit (default: [2 45]). The
+%                          PSD is computed over this range too when it reaches
+%                          beyond 'freqrange'; the saved PSD keeps 'freqrange'.
+%     'bgcensor'         - [lo hi] Hz left out of the censored fit, one row per
+%                          window (default: [6 16]; [6 25] also leaves out the
+%                          alpha harmonic, as a check)
 %     'timeresolved'     - Compute sliding-window aperiodic fit, logical (default: false)
 %                          slidWinSec (2 s) and slidOverlap (.5 for 50%).
 %                          expose via GUI or name-value pairs in a future version.
 %
 %   Spectral covariates (every measure except Aperiodic):
 %     'spectralcovariates' - Also save, for the same signals, the aperiodic
-%                          exponent and offset and the alpha power, using the
-%                          aperiodic settings above, logical (default: true).
-%                          Entropy depends on the power spectrum (slow, high-power
-%                          activity such as alpha and the 1/f slope lowers it), so
-%                          these let a group analysis test entropy with spectral
-%                          power as a covariate (Kosciessa et al. 2020). This adds
+%                          exponent and offset, the alpha power and the log power
+%                          in five bands, using the aperiodic settings above,
+%                          logical (default: true). Entropy depends on the power
+%                          spectrum (slow, high-power activity such as alpha and
+%                          the 1/f slope lowers it), so these let a group analysis
+%                          test entropy with spectral power as a covariate
+%                          (Kosciessa et al. 2020). Alpha and the aperiodic fit
+%                          alone can leave much of the spectral share of an effect
+%                          (theta and beta changes): the five bands control more.
+%                          A covariate can also enlarge an effect (suppression):
+%                          report the results with and without it. This adds
 %                          the time of one Aperiodic fit to each call: set it to
 %                          false in batch scripts that also run Aperiodic.
 %                          With 'domain', 'ica', offset and alpha power depend on
@@ -179,6 +197,21 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %                          (default: true; see surrogate_segment)
 %     'surrogateseed'    - Seed of the surrogates (default: 1), for reproducibility
 %
+% EPOCHED DATA AND BOUNDARY EVENTS:
+%   Epochs (and segments between boundary events) are not joined: entropy
+%   templates, coarse-graining windows and mMSE filters stay within one epoch,
+%   and the match counts of all epochs are pooled before the logarithm (Grandy
+%   et al. 2016), giving one value per signal for the whole set of epochs. The
+%   PSD averages the Welch windows that fit in an epoch (epochs shorter than
+%   'winSec' are left out), Higuchi averages its curve lengths over epochs, and
+%   EnvDFA, Irreversibility and Attractor never cross a limit. To compare
+%   conditions or pre- and post-stimulus periods, select those epochs or that
+%   time range (pop_selectevent, pop_select) and run the measure on each.
+%   ExSEnt, FracDim, mvFuzzEn, RCmvMFE, the time-resolved mMSE and the
+%   sliding-window aperiodic fit still join them (with a warning). Short
+%   epochs limit the coarse scales: each epoch of n samples gives n/s points
+%   at scale s.
+%
 % OUTPUTS:
 %   Below, "signals" are scalp channels, or ICs when domain = 'ica'.
 %
@@ -198,7 +231,18 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %       .exponent, .offset  aperiodic fit (fixed or knee mode)
 %       .alpha_raw          total power in .alphaBand, µV²/Hz (includes the 1/f)
 %       .alpha_osc          alpha power minus the fitted aperiodic power (subtraction),
-%                           µV²/Hz
+%                           µV²/Hz; can be <= 0
+%       .alpha_bg           fitted aperiodic power in .alphaBand, µV²/Hz. The division
+%                           rule is log10(alpha_raw ./ alpha_bg); it can give effects
+%                           of the opposite sign to alpha_osc. log10(alpha_raw) and
+%                           log10(alpha_bg) together control alpha under either rule.
+%       .alpha_div          alpha_osc ./ alpha_bg: periodic power under the division
+%                           rule (lambda = 1), dimensionless. alpha_bg, alpha_osc and
+%                           alpha_div follow 'apbackground'.
+%       .bandpower_log      log10 mean power in .bands [signals x 5]: delta, theta,
+%                           alpha (same bins as alpha_raw), beta, gamma (to the top
+%                           of 'freqrange'; NaN if that is 30 Hz or less)
+%       .bands, .bandNames  band edges (Hz) and names
 %       .alpha_peak_freq    frequency of the largest fitted peak in .alphaBand (Hz;
 %                           NaN when no peak was fitted there)
 %       .r2                 aperiodic fit R² (screen poor fits before using them)
@@ -227,12 +271,31 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %   EEG.ascent.Aperiodic.data.psd           - raw PSD [signals x freqs]
 %   EEG.ascent.Aperiodic.data.freqs         - frequency vector
 %   EEG.ascent.Aperiodic.data.psd_corrected - aperiodic-corrected PSD (if requested).
-%                                             RATIO to the 1/f fit (dimensionless).
+%                                             RATIO to the background model
+%                                             (dimensionless): the division rule
+%                                             (lambda = 1), same background as alpha_bg
 %   EEG.ascent.Aperiodic.data.alpha_raw     - total alpha power [signals x 1], µV²/Hz
 %                                             (includes the aperiodic background)
-%   EEG.ascent.Aperiodic.data.alpha_osc     - alpha power above the 1/f fit
-%                                             [signals x 1], µV²/Hz (both modes;
-%                                             knee mode uses the Lorentzian model)
+%   EEG.ascent.Aperiodic.data.alpha_bg      - background b: fitted 1/f power in the
+%                                             alpha band [signals x 1], µV²/Hz, from
+%                                             the specparam model (knee mode: the
+%                                             Lorentzian) or the censored fit
+%                                             ('apbackground')
+%   EEG.ascent.Aperiodic.data.alpha_osc     - periodic alpha power under the
+%                                             subtraction rule (lambda = 0):
+%                                             a = alpha_raw - alpha_bg, µV²/Hz. Can
+%                                             be <= 0: never take its log there
+%   EEG.ascent.Aperiodic.data.alpha_div     - periodic alpha power under the
+%                                             division rule (lambda = 1): a ./ b,
+%                                             dimensionless. Group effects on ln a and
+%                                             on ln(a/b) can have opposite signs: see
+%                                             ascent_lambda_curve
+%   EEG.ascent.Aperiodic.data.alpha_nonpos  - share of signals with a <= 0 (scalar)
+%   EEG.ascent.Aperiodic.data.bg_exponent   - exponent and offset of the censored
+%   EEG.ascent.Aperiodic.data.bg_offset       background ('censored' only)
+%   EEG.ascent.Aperiodic.params.alphaRules  - which rule each output follows
+%   On ICs, a and b share each IC's arbitrary scale: a/b and the crossover of
+%   ascent_lambda_curve are comparable across ICs, absolute a within an IC only.
 %   EEG.ascent.Aperiodic.data.exp_slid      - time-resolved exponent [channels x times]
 %   EEG.ascent.Aperiodic.data.off_slid      - time-resolved offset   [channels x times]
 %   EEG.ascent.Aperiodic.data.times_slid    - window centre times (s) [1 x times]
@@ -245,6 +308,9 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %       Richman, J. S., & Moorman, J. R. (2000). Physiological time-series analysis using
 %       approximate entropy and sample entropy. Am J Physiol Heart Circ Physiol, 278,
 %       H2039-H2049.
+%   Entropy of epoched data (counts pooled over epochs):
+%       Grandy, T. H., Garrett, D. D., Schmiedek, F., & Werkle-Bergner, M. (2016). On the
+%       estimation of brain signal entropy from sparse neuroimaging data. Sci Rep, 6, 23073.
 %   Fuzzy entropy:
 %       Chen, W., Zhuang, J., Yu, W., & Wang, Z. (2009). Measuring complexity using
 %       FuzzyEn, ApEn, and SampEn. Med Eng Phys, 31, 61-68.
@@ -484,24 +550,31 @@ else
     chanlocs   = EEG.chanlocs(chanIdx);
 end
 
-% Discontinuities: the measures treat the data as one continuous signal, except
-% EnvDFA and Irreversibility, which do not cross them
-keepsBreaks = any(strcmpi(measure, {'envdfa','irreversibility','attractor'}));
+% Discontinuities (epochs, boundary events): most measures do not cross them.
+% Entropy pools its match counts over the segments (templates, coarse-graining
+% windows and mMSE filters stay within one; Grandy et al. 2016), the PSD
+% averages the Welch windows that fit in a segment, Higuchi averages L(k) over
+% segments. ExSEnt, FracDim and the multivariate measures still join them.
+segBreaks   = segment_starts(EEG);
+keepsBreaks = ~any(strcmpi(measure, {'exsent','fracdim','mvfuzzen','rcmvmfe'}));
 breaks = [];
-if keepsBreaks, breaks = segment_starts(EEG); end
-if keepsBreaks
-    if ~isempty(breaks)
-        fprintf('ascent_compute: %d continuous segments; %s does not cross their limits.\n', numel(breaks)+1, measure);
+if keepsBreaks, breaks = segBreaks; end
+if ~isempty(segBreaks)
+    if EEG.trials > 1, what = sprintf('%d epochs', EEG.trials);
+    else, what = sprintf('%d continuous segments (boundary events)', numel(segBreaks)+1);
     end
-elseif EEG.trials > 1
-    warning(['ascent_compute: the %d epochs are joined into one continuous signal. Entropy, ' ...
-        'the PSD and the mMSE filters run across the joins, which matters most for short ' ...
-        'epochs: mMSE filters last up to 8 s. For a per-epoch result, loop over the epochs.'], EEG.trials);
-elseif isfield(EEG,'event') && ~isempty(EEG.event) && isfield(EEG.event,'type')
-    isBnd = is_boundary(EEG.event);
-    if any(isBnd)
-        warning(['ascent_compute: %d boundary event(s) (removed segments). The signal is ' ...
-            'treated as contiguous across them.'], nnz(isBnd));
+    if keepsBreaks
+        fprintf('ascent_compute: %s; %s does not cross their limits.\n', what, measure);
+        if strcmpi(measure, 'mmse') && ~isempty(TimeWin)
+            warning(['ascent_compute: the time-resolved mMSE (TimeWin) runs over the joined ' ...
+                '%s; the whole-recording value does not cross their limits.'], what);
+        end
+        if strcmpi(measure, 'aperiodic') && timeResolved
+            warning('ascent_compute: the sliding-window aperiodic fit runs over the joined %s.', what);
+        end
+    else
+        warning(['ascent_compute: %s are joined into one continuous signal for %s ' ...
+            '(the spectral covariates do not cross them).'], what, measure);
     end
 end
 
@@ -591,13 +664,13 @@ switch lower(measure)
 
     case 'sampen'
         % Sample Entropy - Richman & Moorman (2000)
-        entropy = compute_SampEn(data, 'm', m, 'tau', tau, 'r', r, ...
+        entropy = compute_SampEn(data, 'm', m, 'tau', tau, 'r', r, 'Breaks', breaks, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'fuzzen'
         % Fuzzy Entropy - Chen et al. (2009)
         entropy = compute_FuzzEn(data, 'm', m, 'tau', tau, 'n', n, 'r', r, ...
-            'Kernel', kernel_meth, 'Mode', p.fuzzy_mode, ...
+            'Kernel', kernel_meth, 'Mode', p.fuzzy_mode, 'Breaks', breaks, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'exsent'
@@ -624,7 +697,7 @@ switch lower(measure)
         kArgs = {'Kmax', kmax};
         if ~isempty(higK), kArgs = [kArgs, {'K', higK}]; end
         [entropy, SD, info] = compute_HigFracDim(data, kArgs{:}, ...
-            'RobustFit', 'theilsen', 'MinScales', 4, ...
+            'RobustFit', 'theilsen', 'MinScales', 4, 'Breaks', breaks, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'envdfa'
@@ -645,15 +718,21 @@ switch lower(measure)
     case 'aperiodic'
         % Aperiodic (1/f) exponent and offset - Donoghue et al. (2020)
 
-        % Step 1: Welch PSD (linear, µV²/Hz)
+        % Step 1: Welch PSD (linear, µV²/Hz). The censored background has its own
+        % fit range ('bgfitrange'), which can reach beyond 'freqrange': the PSD is
+        % computed over both, and everything else keeps 'freqrange' (same bins).
         [psd, freqs] = compute_psd(data, fs, ...
-            'freqRange', freqRange,   ...
+            'freqRange', psd_range(p, fs), ...
             'winSec',    winSec,      ...
             'overlap',   psdOverlap,  ...
             'window',    windowType,  ...
             'detrend',   true,        ...
+            'Breaks',    breaks,      ...
             'Parallel',  parallel,    ...
             'Progress',  progress);
+        wfreqs = freqs; wpsd = psd;
+        inRange = freqs >= freqRange(1) & freqs <= freqRange(2);
+        freqs = freqs(inRange); psd = psd(:, inRange);
 
         % Step 2: Fit aperiodic model
         [exponent, offset, info] = compute_AperiodicFit(freqs, psd, ...
@@ -674,19 +753,29 @@ switch lower(measure)
         % Knee mode uses the full Lorentzian model (offset - log10(knee+f^exp)),
         % matching upstream specparam/FOOOF, whose flattened spectrum is
         % computed on every fit regardless of aperiodic mode.
+        % The background (ap_model) is the specparam model or, with 'apbackground'
+        % 'censored', the censored power law (alpha_rules, below).
+        knee_vec = [];
         if strcmpi(aperiodicMode, 'knee')
             knee_vec = cellfun(@(k) k(2), info.knee);   % knee is param 2 in knee mode
-            [alpha_raw, alpha_osc, ap_model] = ...
-                compute_AperiodicBandPower(freqs, psd, exponent, offset, alphaBand, knee_vec);
-        else
-            [alpha_raw, alpha_osc, ap_model] = ...
-                compute_AperiodicBandPower(freqs, psd, exponent, offset, alphaBand);
         end
+        nb = alpha_rules(freqs, psd, wfreqs, wpsd, p, exponent, offset, knee_vec);
+        alpha_raw = nb.raw; alpha_osc = nb.osc; ap_model = nb.model;
+
+        % A flat channel has no spectrum to fit (rounding gave it an exponent of 0)
+        dead = ~(max(data, [], 2) > min(data, [], 2));
+        exponent(dead) = NaN; offset(dead) = NaN; alpha_raw(dead) = NaN; alpha_osc(dead) = NaN;
+        nb.div(dead) = NaN;
+        if isfield(nb, 'bg_exponent'), nb.bg_exponent(dead) = NaN; nb.bg_offset(dead) = NaN; end
+        alpha_nonpos = mean(alpha_osc(~dead) <= 0);
+        fprintf(['Alpha (%g-%g Hz) above the %s background: a <= 0 in %d of %d signals ' ...
+            '(%.0f%%), left out of any log.\n'], alphaBand, nb.label, ...
+            sum(alpha_osc(~dead) <= 0), sum(~dead), 100 * alpha_nonpos);
 
         psd_corrected = [];   % stays empty when correction is off
         if correctAperiodic
-            psd_corrected = psd ./ ap_model;   % ratio to the fitted model
-            disp('Aperiodic component subtracted from PSD.');
+            psd_corrected = psd ./ ap_model;   % ratio to the background model
+            disp('Corrected PSD: the PSD divided by the aperiodic background (ratio, lambda = 1).');
         end
 
         % Step 4 (optional): sliding-window (time-resolved) aperiodic fit.
@@ -720,7 +809,7 @@ switch lower(measure)
         % Ascent improved MSE (BUG???)
         [entropy, scales] = compute_MSE(data, 'm', m, 'tau', tau, 'r', r, ...
             'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, 'zNorm', zNorm, ...
-            'IncludeScale1', IncludeScale1, ...
+            'IncludeScale1', IncludeScale1, 'Breaks', breaks, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'mmse'
@@ -728,7 +817,7 @@ switch lower(measure)
         [entropy, scales, info] = compute_mMSE(data, 'Fs', fs, ...
             'm', m, 'tau', tau, 'r', r, 'num_scales', num_scales, 'scales', scaleList, 'coarsing', coarsing, ...
             'filter_mode', filter_mode, 'FilterType', FilterType, 'StartPoints', StartPoints, ...
-            'TimeWin', TimeWin, 'TimeStep', TimeStep, 'TimeOnly', TimeOnly, ...
+            'TimeWin', TimeWin, 'TimeStep', TimeStep, 'TimeOnly', TimeOnly, 'Breaks', breaks, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'mfe'
@@ -736,21 +825,21 @@ switch lower(measure)
         [entropy, scales] = compute_MFE(data, 'm', m, ...
             'tau', tau, 'r', r, 'n', n, 'Kernel', kernel_meth, 'Mode', p.fuzzy_mode, ...
             'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, ...
-            'zNorm', zNorm, 'IncludeScale1', IncludeScale1, ...
+            'zNorm', zNorm, 'IncludeScale1', IncludeScale1, 'Breaks', breaks, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'cmfe'
         % Composite Multiscale Fuzzy Entropy (CMFE) - Azami & Escudero (2016)
         [entropy, scales] = compute_CMFE(data, 'm', m, 'tau', tau, ...
             'r', r, 'n', n, 'Mode', p.fuzzy_mode, 'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, ...
-            'zNorm', zNorm, 'IncludeScale1', IncludeScale1, ...
+            'zNorm', zNorm, 'IncludeScale1', IncludeScale1, 'Breaks', breaks, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'rcmfe'
         % Refined Composite Multiscale Fuzzy Entropy (RCMFE) - Azami & Escudero (2016)
         [entropy, scales] = compute_RCMFE(data, 'm', m, 'tau', tau, ...
             'r', r, 'n', n, 'coarsing', coarsing, 'num_scales', num_scales, 'scales', scaleList, ...
-            'zNorm', zNorm, 'IncludeScale1', IncludeScale1, ...
+            'zNorm', zNorm, 'IncludeScale1', IncludeScale1, 'Breaks', breaks, ...
             'Parallel', parallel, 'Progress', progress);
 
     case 'rcmvmfe'
@@ -768,9 +857,9 @@ end
 % ----------------------------
 covariates = [];
 if spectralCovariates && ~strcmpi(measure, 'aperiodic')
-    if progress, disp('Spectral covariates: aperiodic fit and alpha power of the same signals.'); end
+    if progress, disp('Spectral covariates: aperiodic fit, alpha and band power of the same signals.'); end
     try   % e.g. a signal shorter than the Welch window: the measure is kept
-        covariates = spectral_covariates(data, fs, p);
+        covariates = spectral_covariates(data, fs, p, segBreaks);
     catch ME
         warning('ascent_compute: no spectral covariates (%s); the results are kept.', ME.message);
     end
@@ -804,7 +893,26 @@ switch lower(measure)
         % alpha_osc is the part above the fit (same unit, both modes).
         EEG.ascent.(measure).data.alpha_raw = alpha_raw;
         EEG.ascent.(measure).data.alpha_osc = alpha_osc;
+        % Background b in the band and the periodic power under each rule:
+        % alpha_osc = raw - b (lambda = 0, uV^2/Hz), alpha_div = alpha_osc ./ b
+        % (lambda = 1). The two can give group effects of opposite sign.
+        EEG.ascent.(measure).data.alpha_bg  = alpha_raw - alpha_osc;
+        EEG.ascent.(measure).data.alpha_div = nb.div;
+        EEG.ascent.(measure).data.alpha_nonpos = alpha_nonpos;
+        if isfield(nb, 'bg_exponent')
+            EEG.ascent.(measure).data.bg_exponent = nb.bg_exponent;
+            EEG.ascent.(measure).data.bg_offset   = nb.bg_offset;
+        end
         EEG.ascent.(measure).params.alphaBand = alphaBand;
+        EEG.ascent.(measure).params.alphaRules = struct( ...
+            'alpha_osc', 'lambda = 0 (subtraction): alpha_raw - alpha_bg, uV^2/Hz', ...
+            'alpha_div', 'lambda = 1 (division): alpha_osc ./ alpha_bg', ...
+            'psd_corrected', 'lambda = 1 (division): psd ./ background model');
+        EEG.ascent.(measure).params.apBackground = p.apBackground;
+        if strcmpi(p.apBackground, 'censored')
+            EEG.ascent.(measure).params.bgFitRange = nb.bgFitRange;
+            EEG.ascent.(measure).params.bgCensor   = p.bgCensor;
+        end
         EEG.ascent.(measure).params.freqRange       = freqRange;
         EEG.ascent.(measure).params.winSec          = winSec;
         EEG.ascent.(measure).params.overlap         = psdOverlap;
@@ -1133,7 +1241,8 @@ keys = { ...
     'aperiodicMode','aperiodicmode'; 'fitFreqRange','fitfreqrange'; 'maxPeaks','maxpeaks'; ...
     'minPeakHeight','minpeakheight'; 'peakThreshold','peakthreshold'; ...
     'peakWidthLimits','peakwidthlimits'; 'correctAperiodic','correctaperiodic'; ...
-    'alphaBand','alphaband'; 'timeResolved','timeresolved'; 'slidWinSec','slidwinsec'; ...
+    'alphaBand','alphaband'; 'apBackground','apbackground'; 'bgFitRange','bgfitrange'; ...
+    'bgCensor','bgcensor'; 'timeResolved','timeresolved'; 'slidWinSec','slidwinsec'; ...
     'slidOverlap','slidoverlap'; 'slidNAvg','slidnavg'; ...
     'slidPeakWidthLimits','slidpeakwidthlimits'; 'spectralCovariates','spectralcovariates'; ...
     'surrogates','surrogates'; 'surrogateMethod','surrogatemethod'; 'surrogateSeed','surrogateseed'; ...
@@ -1297,14 +1406,17 @@ elseif isfield(EEG,'event') && ~isempty(EEG.event) && isfield(EEG.event,'type') 
 end
 
 
-%% Spectral covariates: aperiodic fit and alpha power of the analysed signals
-function cv = spectral_covariates(data, fs, p)   % no closing END, as below
+%% Spectral covariates: aperiodic fit, alpha and band power of the analysed signals
+function cv = spectral_covariates(data, fs, p, breaks)   % no closing END, as below
 % A signal with no usable data has no spectrum: NaN, not a perfect flat fit
 dead = any(~isfinite(data), 2) | ~(std(double(data), 0, 2) > 0);
 data(dead,:) = 0;
-[psd, freqs] = compute_psd(data, fs, 'freqRange', p.freqRange, 'winSec', p.winSec, ...
+[psd, freqs] = compute_psd(data, fs, 'Breaks', breaks, 'freqRange', psd_range(p, fs), 'winSec', p.winSec, ...
     'overlap', p.psdOverlap, 'window', p.windowType, 'detrend', true, ...
     'Parallel', p.parallel, 'Progress', false);
+wfreqs = freqs; wpsd = psd;                    % wider for a censored background fit
+inRange = freqs >= p.freqRange(1) & freqs <= p.freqRange(2);
+freqs = freqs(inRange); psd = psd(:, inRange);
 nBins = nnz(freqs >= p.fitFreqRange(1) & freqs <= p.fitFreqRange(2));
 if nBins < 20
     warning(['ascent_compute: only %d frequency bins in the aperiodic fit range at %g Hz: the ' ...
@@ -1314,13 +1426,10 @@ end
     'FreqRange', p.fitFreqRange, 'AperiodicMode', p.aperiodicMode, 'MaxPeaks', p.maxPeaks, ...
     'MinPeakHeight', p.minPeakHeight, 'PeakThreshold', p.peakThreshold, ...
     'PeakWidthLimits', p.peakWidthLimits, 'Parallel', p.parallel, 'Progress', false);
-if strcmpi(p.aperiodicMode, 'knee')
-    [cv.alpha_raw, cv.alpha_osc] = compute_AperiodicBandPower(freqs, psd, cv.exponent, ...
-        cv.offset, p.alphaBand, cellfun(@(k) k(2), fi.knee));
-else
-    [cv.alpha_raw, cv.alpha_osc] = compute_AperiodicBandPower(freqs, psd, cv.exponent, ...
-        cv.offset, p.alphaBand);
-end
+knee = [];
+if strcmpi(p.aperiodicMode, 'knee'), knee = cellfun(@(k) k(2), fi.knee); end
+nb = alpha_rules(freqs, psd, wfreqs, wpsd, p, cv.exponent, cv.offset, knee);
+cv.alpha_raw = nb.raw; cv.alpha_osc = nb.osc; cv.alpha_div = nb.div;
 % Largest fitted peak inside the alpha band ([CF power BW] per peak)
 cv.alpha_peak_freq = nan(size(cv.exponent));
 for k = 1:numel(fi.peak_params)
@@ -1333,13 +1442,69 @@ for k = 1:numel(fi.peak_params)
     end
 end
 cv.r2            = fi.r_squared;
-for f = {'exponent','offset','alpha_raw','alpha_osc','alpha_peak_freq','r2'}
+% Fitted background in the alpha band (mean of the aperiodic model there). With
+% alpha_raw it gives the oscillatory part under any rule: alpha_osc = raw - bg
+% (subtraction) or log10(raw ./ bg) (division). The two rules can give effects of
+% opposite sign; log10 of raw and bg as covariates together make a control that
+% does not depend on the rule.
+cv.alpha_bg      = cv.alpha_raw - cv.alpha_osc;
+% Log power in five bands of the same spectrum: alpha and the aperiodic fit alone
+% leave much of the spectral share of an entropy effect (theta and beta changes).
+fmax = freqs(end);
+cv.bands = [max(1, freqs(1)) 4; 4 p.alphaBand(1); p.alphaBand; p.alphaBand(2) 30; 30 max(30, fmax)];   % actual edges
+cv.bandNames = {'delta','theta','alpha','beta','gamma'};
+inBand = {freqs >= 1 & freqs < 4, freqs >= 4 & freqs < p.alphaBand(1), ...
+    freqs >= p.alphaBand(1) & freqs <= p.alphaBand(2), ...   % as alpha_raw
+    freqs > p.alphaBand(2) & freqs < 30, freqs >= 30 & freqs <= fmax & fmax > 30};
+cv.bandpower_log = nan(size(psd,1), 5);
+for j = 1:5
+    if any(inBand{j}), cv.bandpower_log(:,j) = log10(mean(psd(:,inBand{j}), 2)); end
+end
+for f = {'exponent','offset','alpha_raw','alpha_osc','alpha_bg','alpha_div','alpha_peak_freq','r2'}
     cv.(f{1})(dead) = NaN;
 end
+cv.bandpower_log(dead,:) = NaN;
 cv.alphaBand     = p.alphaBand;
 cv.freqRange     = p.fitFreqRange;
 cv.aperiodicMode = p.aperiodicMode;
-cv.alpha_osc_rule = 'alpha_raw minus the fitted aperiodic power (subtraction)';
+cv.alpha_osc_rule = 'alpha_raw minus the fitted aperiodic power (subtraction, lambda = 0)';
+cv.alpha_div_rule = 'alpha_osc divided by the fitted aperiodic power (division, lambda = 1)';
+cv.apBackground  = p.apBackground;
+if strcmpi(p.apBackground, 'censored'), cv.bgFitRange = nb.bgFitRange; cv.bgCensor = p.bgCensor; end
+
+
+%% Alpha power under both background rules
+function nb = alpha_rules(freqs, psd, wfreqs, wpsd, p, exponent, offset, knee)
+% Background b in p.alphaBand: the specparam model (exponent, offset, knee) or,
+% with 'apbackground' 'censored', a power law fitted to the wider spectrum wpsd
+% (frequencies wfreqs) over p.bgFitRange with p.bgCensor left out. raw is the
+% total band power T, osc = T - b (lambda = 0), div = osc ./ b (lambda = 1) and
+% model the background at freqs (the corrected PSD is psd ./ model).
+% compute_AperiodicBandPower evaluates the model in every case.
+if strcmpi(p.apBackground, 'censored')
+    [nb.bg_exponent, nb.bg_offset, fi] = compute_CensoredFit(wfreqs, wpsd, ...
+        'FitRange', p.bgFitRange, 'Censor', p.bgCensor);
+    nb.bgFitRange = fi.fitRange;
+    [nb.raw, nb.osc, nb.model] = compute_AperiodicBandPower(freqs, psd, nb.bg_exponent, ...
+        nb.bg_offset, p.alphaBand);
+    nb.label = 'censored power-law';
+elseif isempty(knee)
+    [nb.raw, nb.osc, nb.model] = compute_AperiodicBandPower(freqs, psd, exponent, offset, p.alphaBand);
+    nb.label = 'specparam';
+else
+    [nb.raw, nb.osc, nb.model] = compute_AperiodicBandPower(freqs, psd, exponent, offset, ...
+        p.alphaBand, knee);
+    nb.label = 'specparam (knee)';
+end
+nb.div = nb.osc ./ (nb.raw - nb.osc);
+
+
+function r = psd_range(p, fs)
+% PSD range: 'freqrange', widened to the censored background's fit range
+r = p.freqRange;
+if strcmpi(p.apBackground, 'censored')
+    r = [min(r(1), p.bgFitRange(1)), max(r(2), min(p.bgFitRange(2), fs/2))];
+end
 
 
 %% Frequency kept at each scale, for the plot labels

@@ -1,4 +1,4 @@
-function [fe, pm, pm1] = fuzz_engine_raw(signal, m, r, n_exp, tau, kernelType, doNormalize, blockSize, pdistMaxGB, modeType)
+function [fe, pm, pm1] = fuzz_engine_raw(signal, m, r, n_exp, tau, kernelType, doNormalize, blockSize, pdistMaxGB, modeType, breaks)
 % fuzz_engine_raw  Low-level Fuzzy Entropy backend for a single series.
 %
 %   [fe, pm, pm1] = fuzz_engine_raw(signal, m, r, n_exp, tau, kernelType, ...
@@ -17,6 +17,10 @@ function [fe, pm, pm1] = fuzz_engine_raw(signal, m, r, n_exp, tau, kernelType, d
 %   modeType    : 'local' | 'global'
 %                 - local  : subtract row mean from each embedded vector
 %                 - global : keep embedded vectors unchanged
+%   breaks      : (optional) first sample of each new segment (epochs,
+%                 boundaries). Templates then lie within one segment and
+%                 non-finite samples end their segment; the templates of all
+%                 segments are compared with each other (pooled over segments).
 %
 % Outputs
 %   fe   : Fuzzy Entropy = log(pm / pm1)
@@ -40,13 +44,16 @@ if nargin < 10 || isempty(modeType)
     modeType = 'local';
 end
 modeType = lower(modeType);
+if nargin < 11, breaks = []; end
 
 if ~isrow(signal)
     signal = signal(:).';
 end
 
 x = double(signal);
-x = x(isfinite(x));
+if isempty(breaks)
+    x = x(isfinite(x));
+end
 
 if doNormalize
     sd = std(x, 0, 'omitnan');
@@ -58,8 +65,15 @@ if doNormalize
 end
 
 N = numel(x);
-nVec_m  = N - (m   - 1) * tau;
-nVec_m1 = N - (m+1 - 1) * tau;
+if isempty(breaks)
+    sB  = (1:N - (m-1)*tau).';
+    isA = sB <= N - m*tau;
+else
+    [f, l] = segment_limits(N, breaks, isfinite(x));
+    [sB, isA] = template_starts(f, l, m, tau);
+end
+nVec_m  = numel(sB);
+nVec_m1 = nnz(isA);
 
 if nVec_m < 2 || nVec_m1 < 2
     fe  = NaN;
@@ -68,8 +82,9 @@ if nVec_m < 2 || nVec_m1 < 2
     return
 end
 
-Xm  = embed_uni_local(x, m,   tau, nVec_m);
-Xm1 = embed_uni_local(x, m+1, tau, nVec_m1);
+x   = x(:);                                % column: x(idx) then has the shape of idx
+Xm  = x(sB + (0:m-1)*tau);
+Xm1 = x(sB(isA) + (0:m)*tau);
 
 switch modeType
     case 'local'
@@ -91,11 +106,3 @@ else
 end
 end
 
-% -------------------------------------------------------------------------
-function X = embed_uni_local(signal, m, tau, nVec)
-X = zeros(nVec, m, 'double');
-for k = 1:m
-    idx = (1:nVec) + (k-1) * tau;
-    X(:, k) = signal(idx).';
-end
-end

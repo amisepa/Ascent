@@ -6,7 +6,7 @@ import numpy as np
 import scipy.io as sio
 from specparam import SpectralModel
 
-root   = os.path.expandvars(r'C:\Users\ccann\Documents\MATLAB\Ascent')
+root   = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the plugin folder
 outdir = os.path.join(root, 'validation_specparam')
 mat    = sio.loadmat(os.path.join(outdir, 'matlab_results.mat'), squeeze_me=True)
 

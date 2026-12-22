@@ -6,7 +6,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-root   = os.path.expandvars(r'C:\Users\ccann\Documents\MATLAB\Ascent')
+root   = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the plugin folder
 outdir = os.path.join(root, 'validation_specparam')
 mfile = sys.argv[1] if len(sys.argv) > 1 else 'matlab_results.mat'
 M = sio.loadmat(os.path.join(root, 'validation_specparam', mfile), squeeze_me=True)

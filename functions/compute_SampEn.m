@@ -17,6 +17,10 @@ function [SampEn, counts] = compute_SampEn(data, varargin)
 %                 calls still work)
 %   'Parallel'  : logical true/false to enable parfor over channels (default = true)
 %   'Progress'  : logical true/false to show progress
+%   'Breaks'    : first sample of each new segment (epochs, boundaries; default
+%                 = none). Templates then stay within a segment and the counts
+%                 are pooled over all segments (Grandy et al. 2016): one value
+%                 per channel for epoched data, without the joins.
 %
 % Output:
 %   SampEn      : [n_channels x 1] Sample Entropy per channel
@@ -51,6 +55,7 @@ p.addParameter('BlockSize', 2000,@(x) isnumeric(x) && isscalar(x) && x >= 100);
 p.addParameter('pdistMaxGB', 2.0,@(x) isnumeric(x) && isscalar(x) && x > 0);
 p.addParameter('Parallel', true, @(x) islogical(x) && isscalar(x));
 p.addParameter('Progress', true, @(x) islogical(x) && isscalar(x));
+p.addParameter('Breaks', [],     @(x) isnumeric(x) && (isempty(x) || isvector(x)));
 p.parse(data, varargin{:});
 
 m            = p.Results.m;
@@ -59,6 +64,7 @@ r            = p.Results.r;
 doZScore     = p.Results.ZScore;
 parallelMode = p.Results.Parallel;
 showProgress = p.Results.Progress;
+breaks       = p.Results.Breaks;
 
 if size(data,1) > size(data,2)
     data = data.';
@@ -116,14 +122,14 @@ end
 % ---------------- Compute per channel ----------------
 if parallelMode && has_parallel()
     parfor iChan = 1:nchan
-        [SampEn(iChan), counts(iChan,:)] = sampen_exact(data_z(iChan,:), m, r, tau);
+        [SampEn(iChan), counts(iChan,:)] = sampen_exact(data_z(iChan,:), m, r, tau, [], breaks);
         if useDQ
             send(dq, 1);
         end
     end
 else
     for iChan = 1:nchan
-        [SampEn(iChan), counts(iChan,:)] = sampen_exact(data_z(iChan,:), m, r, tau);
+        [SampEn(iChan), counts(iChan,:)] = sampen_exact(data_z(iChan,:), m, r, tau, [], breaks);
 
         if ~isempty(hWB) && isvalid(hWB)
             try
@@ -140,6 +146,9 @@ else
         end
     end
 end
+
+% A flat channel, or one without finite samples, has no entropy: NaN, not 0
+SampEn(~(max(data, [], 2) > min(data, [], 2))) = NaN;
 
     function notifyProgress(~)
         nDone = nDone + 1;

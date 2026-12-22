@@ -3,7 +3,7 @@ import os
 import numpy as np
 import scipy.io as sio
 
-root = os.path.expandvars(r'C:\Users\ccann\Documents\MATLAB\Ascent')
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the plugin folder
 M = sio.loadmat(os.path.join(root, 'validation_specparam', 'matlab_results.mat'), squeeze_me=True)
 P = sio.loadmat(os.path.join(root, 'validation_specparam', 'python_results.mat'), squeeze_me=True)
 

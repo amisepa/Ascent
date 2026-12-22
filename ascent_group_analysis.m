@@ -19,6 +19,8 @@
 %   5. Apply MCC (cluster-based or TFCE) and visualize significant effects
 %   6. Export figures (.fig, .png) and cluster summary tables (.csv)
 %   7. Optional: surrogate test on the group (run_surrogates, see below)
+%   8. Alpha power under both background rules (subtracted, lambda = 0, and
+%      divided, lambda = 1) and the crossover lambda* (ascent_lambda_curve)
 %
 % KEY PARAMETERS (set at top of script):
 %   num_scales  - number of scale factors for multiscale measures (default: 30)
@@ -116,9 +118,9 @@
 % GitHub  : https://github.com/amisepa/ascent
 
 clear; close all; clc
-data_path = 'C:\Users\ccann\Documents\biosemi_data';
+pluginPath = fileparts(mfilename('fullpath'));
+data_path = fullfile(fileparts(fileparts(pluginPath)), 'biosemi_data');   % the group data: edit for your setup
 outputs_tag = 'v23';   % output file names. 'new' = the cached outputs behind the published figures
-pluginPath = 'C:\Users\ccann\Documents\MATLAB\Ascent';
 
 % Surrogate test (optional, see SURROGATE TEST above): hours of computation
 run_surrogates = false;
@@ -722,6 +724,58 @@ disp("")
 set(findall(gcf, 'type', 'axes'), 'FontSize', 12, 'FontWeight', 'bold', 'CLim', [-10 10]);
 saveas(gcf, fullfile(outputs_path, 'fig_uniscales.fig'));
 print(gcf, fullfile(outputs_path, 'fig_uniscales.png'), '-dpng', '-r300');
+
+%% ---------- ALPHA UNDER BOTH BACKGROUND RULES (lambda = 0 and 1) ----------
+% Periodic alpha power a = T - b above a censored power-law background b, fitted
+% to each saved PSD (compute_CensoredFit), and the EC - EO effect on
+% ln a - lambda*ln b: lambda = 0 subtracts the background (ln a), lambda = 1
+% divides it out (ln(a/b)). ascent_lambda_curve gives the effect at both ends, the
+% crossover lambda* = s_a/s_b with its bootstrap interval, and the placement of
+% lambda* from the 90% intervals of the two end effects: 'inside' [0 1] (both
+% exclude zero, opposite signs: the sign of the effect depends on the rule),
+% 'outside' (same sign) or 'undetermined'. Recordings with a <= 0 have no ln a:
+% they are left out per channel and counted (n_dropped, and the shares printed).
+% The saved PSDs stop at freqs(end) (40 Hz by default), so the fit ends there
+% rather than at 45 Hz. Leaving out 6-25 Hz instead of 6-16 Hz is the check for
+% the alpha harmonic. Writes alpha_lambda_censor<lo>-<hi>_<outputs_tag>.csv.
+lam_band    = [8 13];
+lam_fit     = [2 min(45, freqs(end))];
+lam_censors = {[6 16], [6 25]};
+lam_nboot   = 2000;
+lam_labels  = {chanlocs.labels}';
+[nCh, ~, nSub] = size(PSD1);
+for ic = 1:numel(lam_censors)
+    cen = lam_censors{ic};
+    A = cell(1, 2); B = cell(1, 2);
+    for cond = 1:2
+        if cond == 1, P = PSD1; else, P = PSD2; end
+        Pf = reshape(permute(P, [1 3 2]), nCh * nSub, []);    % [chan*subj x freqs]
+        [ex, off] = compute_CensoredFit(freqs, Pf, 'FitRange', lam_fit, 'Censor', cen);
+        [T, a] = compute_AperiodicBandPower(freqs, Pf, ex, off, lam_band);
+        A{cond} = reshape(a, nCh, nSub);
+        B{cond} = reshape(T - a, nCh, nSub);
+    end
+    fprintf(['Alpha %g-%g Hz over a power law fitted %g-%g Hz without %g-%g Hz: a <= 0 in ' ...
+        '%.1f%% (EC) and %.1f%% (EO) of channel recordings\n'], lam_band, lam_fit, cen, ...
+        100 * mean(A{1}(:) <= 0), 100 * mean(A{2}(:) <= 0));
+    lnpos = @(v) log(max(v, 0) ./ (v > 0));                  % ln a, NaN where a <= 0 (left out below)
+    R = cell(nCh, 1);
+    for ch = 1:nCh
+        la = lnpos(A{1}(ch,:)') - lnpos(A{2}(ch,:)');        % EC - EO, ln a
+        lb = log(B{1}(ch,:)') - log(B{2}(ch,:)');            % EC - EO, ln b
+        o = ascent_lambda_curve(la, lb, 'dropna', true, 'nboot', lam_nboot, 'seed', ch);
+        R{ch} = {lam_labels{ch}, o.n, o.n_dropped, o.s_a, o.s_b, o.lam0(1), o.lam0_ci90(1), ...
+            o.lam0_ci90(2), o.lam1(1), o.lam1_ci90(1), o.lam1_ci90(2), o.lam_star, o.ci(1), ...
+            o.ci(2), o.lam_star_bounded, o.p_cross_in_01, o.placement};
+    end
+    lamTbl = cell2table(vertcat(R{:}), 'VariableNames', {'channel','n','n_dropped','s_a','s_b', ...
+        'lam0','lam0_lo90','lam0_hi90','lam1','lam1_lo90','lam1_hi90','lam_star', ...
+        'lam_star_lo95','lam_star_hi95','lam_star_bounded','p_cross_in_01','placement'});
+    writetable(lamTbl, fullfile(outputs_path, sprintf('alpha_lambda_censor%g-%g_%s.csv', cen, outputs_tag)));
+    fprintf('  EC - EO placement of lambda*: %d inside [0 1], %d outside, %d undetermined (of %d channels)\n', ...
+        sum(strcmp(lamTbl.placement, 'inside')), sum(strcmp(lamTbl.placement, 'outside')), ...
+        sum(strcmp(lamTbl.placement, 'undetermined')), nCh);
+end
 
 %% ---------- CORRELATION ANALYSIS ON EC-EO DIFFERENCES ----------
 % This section computes the difference (EC minus EO) for each single-scale

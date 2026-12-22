@@ -39,10 +39,68 @@
   plot_Attractor). The ratio is fixed by the autocorrelation at tau and 2 tau: its surrogate test
   is uninformative (differences ~5e-6 on .044 at 4 ms gave p <= .05 in 14 of 64 sample channels),
   so ascent_compute warns. Sample data: 4 ms .024-.132, posterior flattest, T8 roundest.
-- TODO: SampEn and FuzzEn return 0 for a flat channel (not NaN), so its surrogate p is 1 or NaN.
-- TODO: tracked helper scripts (ascent_group_analysis, make_revision_figures, save_figs_high_res,
-  validate_specparam_port) contain local paths.
-- TODO: validate EnvDFA on continuous resting data of 5 min per condition (ds004148, test-retest).
+- DONE: flat channels give NaN for SampEn, FuzzEn, mMSE (they gave 0) and the aperiodic fit (exponent
+  ~0 from rounding); all 14 single-signal measures checked with a flat channel.
+- DONE: helper scripts and validation_specparam/*.py find their folders from their own location.
+- DONE: epoched data and boundary events. Templates, coarse-graining windows and mMSE filters stay
+  within a segment and the match counts are pooled over segments (Grandy et al. 2016): SampEn,
+  FuzzEn, MSE, MFE, CMFE, RCMFE, mMSE (whole-recording value). PSD and aperiodic fit: Welch windows
+  within segments (shorter ones left out). HigFracDim: L(k) averaged over segments. Checked against
+  brute-force counts and epoch order (test_epoched_data); continuous data unchanged (baselines).
+- TODO: still joined (with a warning): ExSEnt, FracDim, mvFuzzEn, RCmvMFE, time-resolved mMSE,
+  sliding-window aperiodic fit. Time-resolved mMSE locked to the epoch (windows at each latency
+  pooled over trials, as Kosciessa et al. 2020) would give pre/post-stimulus entropy courses.
+- TODO: surrogates of epoched data are made from the joined epochs; make them epoch by epoch.
+- TODO, validation and illustration before release (no new measures): continuous mental states
+  (ds004148: EC, EO, arithmetic, memory, music, 3 sessions; test-retest of EnvDFA and the others),
+  age (LEMON young vs old, EC and EO), ERP task (ERP CORE P3 or PURSUE: per-epoch pooled entropy,
+  target vs standard), anesthesia (ds004541 awake / LOC / ROC; Chennu 2016 graded sedation).
+- DONE 2026-12-20, ERP task, ERP CORE P3 (36 adults, matched target and non-target epochs, entropy
+  pooled over epochs, 600 ms windows). Pre-stimulus target vs non-target: no channel differs for any
+  measure. Post vs pre: fine-scale entropy falls in every channel (FuzzEn, RCMFE dz about -1), also
+  after removing the ERP. Target vs non-target after the stimulus: entropy differs little; HigFracDim
+  is lower at fronto-central sites with or without the ERP, irreversibility is higher at Pz only with
+  the ERP. Figure done. With five log band powers as covariates, all these effects disappear (beta
+  falls and theta rises after the stimulus), except HigFracDim post vs pre for non-targets (~40% of ch).
+- DONE 2026-12-17, mental states, ds004148 session 1 (60 adults, 300 recordings; math, memory and
+  music are eyes closed, so compared with EC). EC vs EO moves every measure (SampEn, HigFracDim,
+  attractor dz -1.3 to -1.6, still clear after regressing out alpha and exponent; the EO files were
+  shared with one eye component already removed). Math vs EC, memory and music: coarse-scale MSE and
+  RCMFE rise over 70-90% of channels (dz +.37 to +.48); HigFracDim
+  changes with opposite signs across the scalp (held-out accuracy 88%). Session 1 ran math last.
+- DONE 2026-12-18, ds004148 sessions 2-3 (order rotated): the coarse-scale MSE and RCMFE rise in
+  arithmetic holds with math first, middle or last (dz +.41 to +.53 per session; task dz +.65, position
+  dz 0). Test-retest ICC at 90 min / 1 month (EC): HigFracDim .90/.80, RCMFE coarse .79/.59, SampEn
+  .68/.55, mMSE coarse .44/.40; EO lowest. Figure done. Spectral control: about 2/3 of the effect is
+  left after alpha power and exponent, 1/3 after log power in five bands; band power separates math
+  as well as entropy does (87% vs 85% of held-out subjects).
+- DONE 2026-12-21: spectral covariates now include log power in five bands (bandpower_log) and the
+  fitted background in the alpha band (alpha_bg; also in Aperiodic). In ds004148, alpha + exponent
+  left 67-70% of the math effect, adding the offset changed nothing, log total + log background alpha
+  left 52-56%, five bands 36-40%. Help and README say: report with and without covariates (they can
+  enlarge an effect), and alpha_osc is the subtraction rule (division can flip the sign).
+- DONE 2026-12-21: alpha under both background rules, from the OneOverF separation work (paper in
+  preparation; cite it once out, no results in the README until then). Aperiodic saves alpha_osc
+  (lambda = 0, raw - bg, uV^2/Hz), alpha_div (lambda = 1, osc ./ bg), alpha_nonpos (share of signals
+  with a <= 0, printed, never logged) and params.alphaRules; psd_corrected is a division and the
+  console now says so (it said "subtracted"). Option 'apbackground', 'censored' (default 'specparam'):
+  one power law over 'bgfitrange' [2 45] without 'bgcensor' [6 16] ([6 25] = harmonic check), by
+  Whittle deviance (compute_CensoredFit, model evaluated by compute_AperiodicBandPower); exponent and
+  offset reported stay specparam's; the PSD is computed to 45 Hz for the fit and trimmed to
+  'freqrange'. Same options in the GUI window, ascent_get_params and the spectral covariates.
+  ascent_lambda_curve: effect on ln a - lambda ln b at 0 and 1, lambda* = s_a/s_b with pairs-
+  bootstrap CI and Bayesian HDI, 90% placement rule (inside / outside / undetermined). Same numbers
+  as the Python package lambdacurve (tests/test_lambda_rules.m, reference from
+  validation_lambdacurve/): 64 sample-data spectra, b within 4e-7 (relative), lambda curve within
+  1e-9 with the same draws. ascent_group_analysis: EC - EO alpha per channel (CSV per censor window).
+  On the cached group PSDs (fit 2-40 Hz: the saved PSDs end at 40), lambda* is outside [0 1] on all
+  64 channels with either window; a <= 0 in 4.3% (EC) and 10.3% (EO) of channel recordings (6-16).
+- TODO: click through the new fields of the aperiodic window (background, censored range, window
+  left out); only the command line and the parsing were run. The alpha panels of the aperiodic
+  figure are now titled "1/f subtracted" (they show alpha_osc).
+- PLANNED: time-resolved lambda. lambda is identified only across spectra whose background varies,
+  so a lambda over time needs windows that each pool many epochs; design it before coding and never
+  ship a lambda per SPRiNT window.
 - TODO, at release: vers = '2.5' in eegplugin_ascent; release note from the 2.4 draft (new
   measures, other fixes); README changes already in.
 - NEXT measures: LZ76 and permutation entropy, then attractor figure, distance to criticality, RQA.
@@ -366,8 +424,8 @@ ASCENT2.1.zip release.
 - PLANNED after the paper (the v2.2 items below move to the next version): Kosciessa's high-pass
   check; MRMSSD (Courtiol et al. 2016); alpha band-stop check; simulation mode varying one
   parameter at a time (Donoghue et al. 2024 design; fuzzy and multiscale entropy were not in it);
-  eBOSC-style rhythm detection; corrected outputs labeled by rule and exports for the oneoverf
-  work, once that paper is out; per-epoch computation with pooled counts instead of joining epochs;
+  eBOSC-style rhythm detection; exports for the oneoverf work, once that paper is out (outputs
+  labeled by rule and lambda* done 2026-12-21); per-epoch computation with pooled counts instead of joining epochs;
   skip boundary segments; cap the band-pass edge at the post-skip Nyquist, if band-pass stays.
 - KEPT AS IS (decided): compute_SampEn counts m and m+1 matches over different template sets (as
   the published values); same-template counts would change them slightly, and matter only for

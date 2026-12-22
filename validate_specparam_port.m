@@ -16,8 +16,8 @@
 %
 % Copyright (C) 2021-2026 Cedric Cannard. ASCENT EEGLAB plugin, GNU GPL v3 or later (see LICENSE).
 
-root    = 'C:\Users\ccann\Documents\MATLAB\Ascent';
-eegRoot = 'C:\Users\ccann\Documents\MATLAB\eeglab';
+root    = fileparts(mfilename('fullpath'));
+eegRoot = fullfile(fileparts(root), 'eeglab');
 outdir  = fullfile(root, 'validation_specparam');
 if ~exist(outdir, 'dir'), mkdir(outdir); end
 

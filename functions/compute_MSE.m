@@ -58,6 +58,10 @@ function [MSE, scales, CI] = compute_MSE(data, varargin)
 %                     (its m+1 templates plus m: n when tau = 1); below it the
 %                     scale is NaN, with a warning. The default 100 is 10^m
 %                     for m = 2: raise it to 10^m with a larger m.
+%     'Breaks'          first sample of each new segment (epochs, boundaries;
+%                       default none). Each segment is coarse-grained on its own
+%                       and templates stay within a segment; the counts are
+%                       pooled over segments (Grandy et al. 2016).
 %     'Parallel','Progress' as before.
 %
 %   NOTE ON DEFAULTS: the default coarse-graining is now 'mean' (classic
@@ -90,6 +94,7 @@ p.addParameter('MinSamplesPerBin', 4,  @(x) isnumeric(x) && isscalar(x) && x>=1)
 p.addParameter('StableMinBins', 100,   @(x) isnumeric(x) && isscalar(x) && x>=1);
 p.addParameter('Parallel', true,       @(x) islogical(x) && isscalar(x));
 p.addParameter('Progress', true,       @(x) islogical(x) && isscalar(x));
+p.addParameter('Breaks', [],          @(x) isnumeric(x) && (isempty(x) || isvector(x)));
 p.parse(data, varargin{:});
 
 m             = p.Results.m;
@@ -104,6 +109,7 @@ minBinsAll    = p.Results.MinSamplesPerBin;
 minBinsStable = p.Results.StableMinBins;
 parallelMode  = p.Results.Parallel;
 showProgress  = p.Results.Progress;
+breaks        = p.Results.Breaks;
 
 % ---------------- Get numeric data ----------------
 if isstruct(data)
@@ -117,7 +123,8 @@ end
 [nch, nSamp] = size(X);
 
 % ---------------- Cap S so every scale has >= minBinsAll coarse bins -----
-maxS = floor(nSamp / max(1, minBinsAll));
+segLens = segment_lengths(nSamp, breaks);
+maxS = max_scale(segLens, minBinsAll);
 % Scale 1 of a spread statistic would be the SD of a single sample
 isSpread = ismember(lower(strtrim(coarseType)), {'sd','std','standard deviation','var','variance'});
 if isempty(scaleList)
@@ -177,8 +184,8 @@ nScales = numel(scales);
 % stay NaN (mse_one_channel applies the same rule). StableMinBins counts
 % n - m*(tau-1) points: the m+1 templates (n - m*tau) plus m.
 minHard    = max(minBinsAll, m+1);
-minPts     = minBinsStable + m*(tau-1);
-nBinsAll   = floor(nSamp ./ scales);
+minPts     = minBinsStable + numel(segLens)*m*(tau-1);
+nBinsAll   = segment_bins(segLens, scales);
 shortScale = nBinsAll < minHard | nBinsAll < minPts;
 if all(shortScale)
     warning('compute_MSE:AllScalesShort', ...
@@ -234,7 +241,7 @@ end
 if parallelMode && has_parallel()
     parfor ch = 1:nch
         MSE(ch,:) = mse_one_channel(Xz(ch,:), m, r, tau, coarseType, zNorm, ...
-            scales, minBinsAll, minBinsStable, false, ch, nch);
+            scales, minBinsAll, minBinsStable, false, ch, nch, breaks);
         if useDQ
             send(dq, 1);
         end
@@ -242,7 +249,7 @@ if parallelMode && has_parallel()
 else
     for ch = 1:nch
         MSE(ch,:) = mse_one_channel(Xz(ch,:), m, r, tau, coarseType, zNorm, ...
-            scales, minBinsAll, minBinsStable, showProgress, ch, nch);
+            scales, minBinsAll, minBinsStable, showProgress, ch, nch, breaks);
 
         if ~isempty(hWB) && isvalid(hWB)
             try
@@ -276,7 +283,7 @@ end
 
 % ========================================================================
 function v = mse_one_channel(sig, m, r, tau, coarseType, zNorm, scales, ...
-    minBinsAll, minBinsStable, showProgress, ch, nch)
+    minBinsAll, minBinsStable, showProgress, ch, nch, breaks)
 
 v = nan(1, numel(scales));
 
@@ -285,14 +292,14 @@ for si = 1:numel(scales)
 
     if s == 1
         cg = sig;
-    else
-        L  = floor(numel(sig)/s) * s;
-        Y  = reshape(sig(1:L), s, []);   % s samples per non-overlapping window
-        cg = coarsegrain(Y, coarseType); % 1 x nBins
+        cgBreaks = breaks;
+    else   % windows of s samples, within each segment
+        [cg, cgBreaks] = coarse_segments(sig, s, coarseType, 1, breaks);
     end
 
     nBins     = numel(cg);
-    minNeeded = max([minBinsAll, m+1, minBinsStable + m*(tau-1)]);   % points; see StableMinBins
+    nSeg      = numel(cgBreaks) + 1;
+    minNeeded = max([minBinsAll, m+1, minBinsStable + nSeg*m*(tau-1)]);   % points; see StableMinBins
     if nBins < minNeeded
         if showProgress
             fprintf('  [drop] ch %d: scale %d nBins=%d (<%d)\n', ch, s, nBins, minNeeded);
@@ -311,7 +318,7 @@ for si = 1:numel(scales)
 
     % Exact SampEn of the coarse-grained series as-is, r_s an absolute
     % Chebyshev threshold (what compute_SampEn does with 'ZScore', false)
-    v(si) = sampen_exact(cg, m, r_s, tau);
+    v(si) = sampen_exact(cg, m, r_s, tau, [], cgBreaks);
 end
 
 if showProgress
