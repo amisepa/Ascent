@@ -31,7 +31,7 @@ addpath(fullfile(p,'functions'))
 % One 'ASCENT' entry in the EEGLAB menu bar that opens the ASCENT window directly
 % (as BrainBeats does). Enabled at startup too: with no dataset loaded the window
 % loads one, or the sample dataset (ascent_compute_gui). Epoched data work as
-% well (ascent_compute concatenates epochs). The command goes to the history and
+% well (see help ascent_compute: epochs are pooled, not joined). The command goes to the history and
 % the dataset with its outputs becomes a new EEGLAB dataset.
 cb_compute = [ try_strings.no_check '[EEG,LASTCOM] = ascent_compute(EEG);' catch_strings.new_and_hist ];
 uimenu(fig, 'Label', 'ASCENT', 'Tag', 'menu_ascent', ...

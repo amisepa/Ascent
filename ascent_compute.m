@@ -203,10 +203,13 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %   and the match counts of all epochs are pooled before the logarithm (Grandy
 %   et al. 2016), giving one value per signal for the whole set of epochs. The
 %   PSD averages the Welch windows that fit in an epoch (epochs shorter than
-%   'winSec' are left out), Higuchi averages its curve lengths over epochs, and
-%   EnvDFA, Irreversibility and Attractor never cross a limit. To compare
-%   conditions or pre- and post-stimulus periods, select those epochs or that
-%   time range (pop_selectevent, pop_select) and run the measure on each.
+%   'winSec' are left out: with short epochs, set 'winSec' to the epoch length
+%   or less, or there are no spectral covariates and Aperiodic stops), Higuchi
+%   averages its curve lengths over epochs, and EnvDFA, Irreversibility and
+%   Attractor never cross a limit. Surrogates are made from the joined epochs
+%   (with a warning). To compare conditions or pre- and post-stimulus periods,
+%   select those epochs or that time range (pop_selectevent, pop_select) and run
+%   the measure on each.
 %   ExSEnt, FracDim, mvFuzzEn, RCmvMFE, the time-resolved mMSE and the
 %   sliding-window aperiodic fit still join them (with a warning). Short
 %   epochs limit the coarse scales: each epoch of n samples gives n/s points
@@ -232,10 +235,10 @@ function [EEG, com] = ascent_compute(EEG, varargin)
 %       .alpha_raw          total power in .alphaBand, µV²/Hz (includes the 1/f)
 %       .alpha_osc          alpha power minus the fitted aperiodic power (subtraction),
 %                           µV²/Hz; can be <= 0
-%       .alpha_bg           fitted aperiodic power in .alphaBand, µV²/Hz. The division
-%                           rule is log10(alpha_raw ./ alpha_bg); it can give effects
-%                           of the opposite sign to alpha_osc. log10(alpha_raw) and
-%                           log10(alpha_bg) together control alpha under either rule.
+%       .alpha_bg           fitted aperiodic power in .alphaBand, µV²/Hz. Dividing
+%                           by it (alpha_div below) can give effects of the opposite
+%                           sign to alpha_osc. log10(alpha_raw) and log10(alpha_bg)
+%                           together control alpha under either rule.
 %       .alpha_div          alpha_osc ./ alpha_bg: periodic power under the division
 %                           rule (lambda = 1), dimensionless. alpha_bg, alpha_osc and
 %                           alpha_div follow 'apbackground'.
@@ -1280,6 +1283,11 @@ for k = 1:size(keys,1)
 end
 args = [args, {'vis', false, 'save', 'never', 'spectralcovariates', false, 'surrogates', 0, 'progress', false}];
 fprintf('Surrogate test: %s on %d %s surrogates (seed %g)...\n', measure, n, p.surrogateMethod, p.surrogateSeed);
+if ~isempty(segment_starts(EEG))
+    warning('ascent:surrogateJoined', ['ascent_compute: the surrogates are made from the ' ...
+        'joined epochs or segments, so they also carry the jumps between them, which the ' ...
+        'measure on the original never crosses. Read this test with caution.']);
+end
 ws = warning('off', 'all');   % the same warnings as for the original, n times
 restoreWarnings = onCleanup(@() warning(ws));
 % The segment whose ends match; the measure is recomputed on it, so that the

@@ -108,6 +108,10 @@
   (75 files: the 2.4 layout plus the new functions and ascent_lambda_curve).
   From the unzipped zip only: tests 204/204, every tutorial call (30, with EnvDFA, Irreversibility,
   Attractor and the censored background) runs and its 43 figures render.
+- TODO after 2.5: new README screenshots of the interface: img/gui_aperiodic.png predates the
+  background options ('apbackground', 'bgcensor'), img/gui_main.png still shows v2.1.
+- TODO, to decide: on epochs shorter than 'winSec', shorten the Welch window automatically (with
+  a warning) instead of leaving the entropy measures without covariates and stopping Aperiodic.
 - NEXT, release 2.5 (each step on the author's go-ahead): merge v2.5 into main, tag v2.5, GitHub
   release with the zip and note, EEGLAB extension manager submission (the pending 2.4 request
   still holds the old zip with the measures).
